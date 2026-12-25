@@ -1,0 +1,26 @@
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+    ssl_certificate /etc/letsencrypt/live/admin.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.example.com/privkey.pem;
+    client_max_body_size 34m;
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        proxy_pass http://127.0.0.1:3620;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name m.example.com;
+    ssl_certificate /etc/letsencrypt/live/m.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/m.example.com/privkey.pem;
+    client_max_body_size 34m;
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        proxy_pass http://127.0.0.1:3622;
+    }
+}

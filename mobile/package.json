@@ -1,0 +1,23 @@
+{
+  "name": "guobu-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node worker.mjs",
+    "start": "node serve.js"
+  },
+  "dependencies": {
+    "blueimp-load-image": "^5.16.0",
+    "element-plus": "^2.14.10",
+    "gcoord": "^1.0.8",
+    "papaparse": "^5.7.2",
+    "read-excel-file": "^5.8.8",
+    "vue": "^3.5.0",
+    "@element-plus/icons-vue": "^2.3.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "vite": "^7.0.0"
+  }
+}

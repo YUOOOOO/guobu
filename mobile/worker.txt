@@ -1,0 +1,16 @@
+self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(assets))))
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+ for(const name of await caches.keys())if(name.startsWith('qs-')&&name!==version)await caches.delete(name)
+ await self.clients.claim()
+})()))
+self.addEventListener('fetch',e=>{
+ const url=new URL(e.request.url)
+ if(e.request.method!=='GET'||url.origin!==self.location.origin||!assets.includes(url.pathname))return
+ e.respondWith((async()=>{
+  const cache=await caches.open(version)
+  if(url.pathname==='/'){
+   try{return await fetch(e.request)}catch{return await cache.match('/')}
+  }
+  return await cache.match(url.pathname)||fetch(e.request)
+ })())
+})

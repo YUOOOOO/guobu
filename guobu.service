@@ -1,0 +1,21 @@
+[Unit]
+Description=Guobu delivery service
+After=network.target
+
+[Service]
+Type=simple
+User=guobu
+Group=guobu
+WorkingDirectory=/opt/guobu
+ExecStart=/usr/bin/node /opt/guobu/start-server.cjs
+Environment=DELIVERY_DATA=/var/lib/guobu
+StateDirectory=guobu
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
