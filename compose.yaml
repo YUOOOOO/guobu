@@ -1,0 +1,16 @@
+services:
+  guobu:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      ADMIN_ORIGIN: "${ADMIN_ORIGIN:-}"
+      MOBILE_ORIGIN: "${MOBILE_ORIGIN:-}"
+    ports:
+      - "127.0.0.1:3620:3620"
+      - "127.0.0.1:3622:3622"
+    volumes:
+      - guobu-data:/var/lib/guobu
+
+volumes:
+  guobu-data:

@@ -36,7 +36,7 @@ function handle(origin){
   })
  }
 }
-http.createServer(handle(process.env.MOBILE_ORIGIN||'http://127.0.0.1:3622')).listen(3622,'127.0.0.1')
+http.createServer(handle(process.env.MOBILE_ORIGIN||'http://127.0.0.1:3622')).listen(3622,process.env.DELIVERY_WEB_BIND||'127.0.0.1')
 const config=path.join(data,'mobile.json')
 if(!process.env.MOBILE_ORIGIN&&fs.existsSync(config)){
  const {origin,bind}=JSON.parse(fs.readFileSync(config,'utf8'))

@@ -67,7 +67,7 @@ const pageCount=computed(()=>props.part?.total??pages.value.length)
 .signatures :deep(canvas){width:100%;height:auto}
 @media print{
  .paperWrap{display:block!important;padding:0;margin:0;border-radius:0;background:white;overflow:visible}
- .paper{width:100%;min-height:0;padding:1mm 11mm 0;break-after:page}
+ .paper{width:100%;min-height:0;padding:8mm 18mm 7mm;break-after:page}
  .paper:last-child{break-after:auto}
  .paper+.paper{margin-top:0}
  .paper tr{break-inside:avoid}

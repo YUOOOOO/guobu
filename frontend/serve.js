@@ -30,4 +30,4 @@ function handle(origin){
   })
  }
 }
-http.createServer(handle(process.env.ADMIN_ORIGIN||'http://127.0.0.1:3620')).listen(3620,'127.0.0.1')
+http.createServer(handle(process.env.ADMIN_ORIGIN||'http://127.0.0.1:3620')).listen(3620,process.env.DELIVERY_WEB_BIND||'127.0.0.1')

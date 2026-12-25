@@ -4,6 +4,10 @@
 
 [门店使用说明](README-Vue.md) · [服务器部署](README-部署.md) · [环境变量示例](server.env.example) · [Nginx 示例](nginx.conf.example)
 
+## Docker 快速部署
+
+已安装 Docker Compose 的服务器可在仓库根目录直接执行 `docker compose up -d --build`。默认仅在宿主机的 3620 和 3622 端口提供访问。**如果要导入本地数据库，请在首次启动前先导入空卷**。域名配置、数据库 ZIP 导入及更新备份见 [Docker 部署说明](README-部署.md#docker-compose-部署)。
+
 ## 本地启动
 
 推荐使用 Node.js 24 和 npm。在仓库根目录运行以下命令。Git 仓库不包含 `node_modules` 和 `dist`，首次启动前需要构建两个前端。

@@ -97,7 +97,8 @@ dd{font-size:16px}
 @media print{.versions{display:none}}
 
 .specFields{display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px}
-@page{size:A5 landscape;margin:7mm}
+/* Keep the inset inside the slip so the browser has no margin for page headers. */
+@page{size:A5 landscape;margin:0}
 @media print{
  #app>main>article.panel,#app>main>.versions,.el-popper,.el-overlay{display:none!important}
  #app>main>.paperWrap{display:block!important}
