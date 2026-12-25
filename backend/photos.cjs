@@ -40,6 +40,17 @@ function district(x,y){
 }
 module.exports=function setup(db,check,field,integer){
  db.exec("CREATE TABLE IF NOT EXISTS photo_settings(id INTEGER PRIMARY KEY, config TEXT NOT NULL);CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,orderId TEXT NOT NULL REFERENCES orders(id),saved TEXT NOT NULL,kind TEXT NOT NULL,original BLOB NOT NULL,marked BLOB NOT NULL,thumb BLOB NOT NULL);CREATE INDEX IF NOT EXISTS photo_order ON photos(orderId,saved DESC)")
+ db.exec('CREATE TABLE IF NOT EXISTS photo_marks(photoId TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,version INTEGER NOT NULL,meta TEXT NOT NULL)')
+ const photoSelect='SELECT p.id,p.saved,p.kind,coalesce(m.version,0) version,m.meta FROM photos p LEFT JOIN photo_marks m ON m.photoId=p.id'
+ function transaction(fn){
+  db.exec('BEGIN IMMEDIATE')
+  try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
+ }
+ function verify(id,token,version){
+  const photo=db.prepare(photoSelect+' WHERE p.id=? AND p.orderId=?').get(token,id)
+  check(photo,'照片已删除，请刷新',404)
+  check(photo.version===version,'照片已修改，请刷新后再操作',409)
+ }
  return async function photos(req,res,url,send,b){
   const post=req.method==='POST', route=url.pathname
   if(route==='/api/photo-settings'){
@@ -58,6 +69,15 @@ module.exports=function setup(db,check,field,integer){
    return send({area,nearby:b.detail?nearby(area,b.lon,b.lat):''})
   }
   const id=url.searchParams.get('id')
+  if(route==='/api/photo-delete'&&post){
+   const token=field(b.token,36)
+   transaction(()=>{
+    verify(id,token,b.version)
+    db.prepare('DELETE FROM photo_marks WHERE photoId=?').run(token)
+    db.prepare('DELETE FROM photos WHERE id=? AND orderId=?').run(token,id)
+   })
+   return send({deleted:true})
+  }
   if(route==='/api/photo'&&!post){
    const part=url.searchParams.get('part')
    check(['original','marked','thumb'].includes(part))
@@ -70,7 +90,7 @@ module.exports=function setup(db,check,field,integer){
    return res.end(row.bytes)
   }
   check(route==='/api/photos'&&db.prepare('SELECT 1 FROM orders WHERE id=?').get(id),'送货单不存在',404)
-  if(!post)return send(db.prepare('SELECT id,saved,kind FROM photos WHERE orderId=? ORDER BY saved DESC').all(id))
+  if(!post)return send(db.prepare(photoSelect+' WHERE p.orderId=? ORDER BY p.saved DESC').all(id))
   const limit=32*1024*1024
   const data=[],mime=req.headers['content-type']||''
   check(mime.startsWith('multipart/form-data;')&&Number(req.headers['content-length'])<=limit,'上传文件过大或格式不正确')
@@ -89,11 +109,31 @@ module.exports=function setup(db,check,field,integer){
    check(f&&f.size>0&&f.size<=mb*1024*1024,'照片大小超限')
    return Buffer.from(await f.arrayBuffer())
   }
-  const original=await file('original',20),marked=await file('marked',10),thumb=await file('thumb',1)
-  const format=kind(original)
-  check(format&&kind(marked)==='jpeg'&&kind(thumb)==='jpeg','请选择 JPG、PNG、WebP 或设备支持的 HEIC 照片')
-  db.prepare('INSERT OR IGNORE INTO photos VALUES(?,?,?,?,?,?,?)').run(token,id,new Date().toISOString(),format,original,marked,thumb)
-  const row=db.prepare('SELECT id,saved,kind FROM photos WHERE id=? AND orderId=?').get(token,id)
+  const edit=form.get('edit')==='1'
+  const marked=await file('marked',10),thumb=await file('thumb',1)
+  check(kind(marked)==='jpeg'&&kind(thumb)==='jpeg','请检查水印图格式')
+  const original=edit?null:await file('original',20)
+  const format=edit?null:kind(original)
+  check(edit||format,'请选择 JPG、PNG、WebP 或设备支持的 HEIC 照片')
+  const meta=form.get('meta')
+  if(meta!==null){
+   check(typeof meta==='string'&&meta.length<4096,'水印信息过长')
+   let value
+   try{value=JSON.parse(meta)}catch{check(false)}
+   check(value?.cfg&&typeof value.cfg==='object'&&['when','place','address'].every(k=>typeof value[k]==='string'),'水印信息无效')
+  }
+  transaction(()=>{
+   if(edit){
+    verify(id,token,Number(form.get('version')))
+    check(meta,'请提供水印信息')
+    db.prepare('UPDATE photos SET marked=?,thumb=? WHERE id=? AND orderId=?').run(marked,thumb,token,id)
+   }else{
+    const result=db.prepare('INSERT OR IGNORE INTO photos VALUES(?,?,?,?,?,?,?)').run(token,id,new Date().toISOString(),format,original,marked,thumb)
+    if(!result.changes)return
+   }
+   if(meta)db.prepare('INSERT INTO photo_marks VALUES(?,1,?) ON CONFLICT(photoId) DO UPDATE SET version=version+1,meta=excluded.meta').run(token,meta)
+  })
+  const row=db.prepare(photoSelect+' WHERE p.id=? AND p.orderId=?').get(token,id)
   check(row,'照片编号冲突，请重试')
   send(row)
  }

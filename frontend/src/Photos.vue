@@ -2,14 +2,14 @@
 import {ref,computed,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import loadImage from 'blueimp-load-image'
 import gcoord from 'gcoord'
-import {api} from './api'
+import {api,companyHeaders} from './api'
 import {paint,jpeg,drag,positions,templates} from './watermark'
 const props=defineProps({idAnchor:String,studio:Boolean,shop:String,id:String})
 const emit=defineEmits(['notify'])
 const camera=ref(),album=ref(),canvas=ref(),list=ref([]),cfg=ref(),status=ref(''),error=ref(''),busy=ref(false),locating=ref(false),pending=ref(false)
 const queue=ref([]),index=ref(0),progress=ref(''),active=computed(()=>queue.value[index.value])
 let source,alive=true
-const url=(p,part)=>'/api/photo?id='+p.id+'&part='+part
+const url=(p,part)=>'/api/photo?id='+p.id+'&part='+part+'&v='+(p.version||0)
 onBeforeUnmount(()=>{alive=false;source=null})
 async function load(){
  error.value=''
@@ -92,7 +92,36 @@ function applyAll(){
  }
  emit('notify','已应用样式、位置和手填地址，自动定位仍按每张照片单独保留')
 }
+async function editPhoto(p){
+ if(busy.value||active.value)return
+ busy.value=true;error.value=''
+ try{
+  const res=await fetch(url(p,'original'))
+  if(!res.ok)throw Error('原图读取失败，请刷新后重试')
+  const file=await res.blob()
+  const meta=JSON.parse(p.meta||'null')
+  const time=new Date(p.saved)
+  const stamp=new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,19).replace('T',' ')
+  queue.value=[{file,edit:true,token:p.id,version:p.version,when:meta?.when||'保存时间 '+stamp,
+   cfg:{...cfg.value,...meta?.cfg},place:meta?.place||'',address:meta?.address||'',
+   locating:false,request:0,msg:meta?.place||'',legacy:!meta}]
+  await render(0)
+  canvas.value?.scrollIntoView({block:'center'})
+ }catch(e){reset();error.value=e.message||'无法编辑该照片'}
+ finally{busy.value=false}
+}
+async function deletePhoto(p){
+ if(busy.value||active.value||!window.confirm('确定删除这张现场照片？原图和水印图将一并删除，无法撤销。'))return
+ busy.value=true;error.value=''
+ try{
+  await api('photo-delete?id='+props.id,{token:p.id,version:p.version})
+  list.value=list.value.filter(x=>x.id!==p.id)
+  emit('notify','照片已删除')
+ }catch(e){error.value=e.message}
+ finally{busy.value=false}
+}
 async function save(){
+ const editing=active.value.edit
  busy.value=true;error.value=''
  const total=queue.value.length
  try{
@@ -103,7 +132,11 @@ async function save(){
    if(!place&&!address&&!style.shop&&!style.time&&!style.code&&!style.text)throw Error('请补充水印地址或其他内容')
    const data=new FormData()
    data.append('token',token)
-   data.append('original',file,'original')
+   data.append('meta',JSON.stringify({cfg:style,place,address,when:active.value.when}))
+   if(editing){
+    data.append('edit','1')
+    data.append('version',String(active.value.version))
+   }else data.append('original',file,'original')
    const c=canvas.value
    data.append('marked',await jpeg(c,.91),'marked.jpg')
    const t=document.createElement('canvas')
@@ -111,13 +144,15 @@ async function save(){
    t.width=Math.max(1,Math.round(c.width*ratio));t.height=Math.max(1,Math.round(c.height*ratio))
    t.getContext('2d').drawImage(c,0,0,t.width,t.height)
    data.append('thumb',await jpeg(t,.74),'thumb.jpg')
-   const res=await fetch('/api/photos?id='+props.id,{method:'POST',body:data})
+   const res=await fetch('/api/photos?id='+props.id,{method:'POST',headers:companyHeaders(),body:data})
    if(res.status===401)throw Error('登录已过期，请在新标签页登录后重试')
    const row=await res.json()
    if(!res.ok)throw Error(row.error||'保存失败')
-   list.value.unshift(row);queue.value.shift();source=null
+   if(editing)list.value=list.value.map(p=>p.id===row.id?row:p)
+   else list.value.unshift(row)
+   queue.value.shift();source=null
   }
-  if(alive){reset();emit('notify','已保存 '+total+' 组原图和水印图')}
+  if(alive){reset();emit('notify',editing?'已更新水印图，原图已保留':'已保存 '+total+' 组原图和水印图')}
  }catch(e){error.value='剩余 '+queue.value.length+' 张待保存。'+(e.message||'请检查照片格式后重试')}
  finally{busy.value=false;progress.value=''}
 }
@@ -133,10 +168,11 @@ async function save(){
   <p>可连续拍照或从相册多选，每批最多 20 张，原图上限 20 MB。{{cfg.location==='none'?'已关闭定位。':'拍照后将请求设备定位，可跳过。'}}原图可能保留设备和位置元数据。</p>
  </div>
  <div v-if="active" class="review">
-  <div class="bar"><b>{{progress||('照片 '+(index+1)+' / '+queue.length)}}</b><el-button text :disabled="busy" @click="remove">移除此张</el-button></div>
-  <div class="batchTabs"><button v-for="(p,i) in queue" :key="p.token" :disabled="busy" :class="{selected:i===index}" @click="show(i)">{{i+1}}{{p.locating?'…':''}}</button></div>
+  <div class="bar"><b>{{progress||('照片 '+(index+1)+' / '+queue.length)}}</b><el-button text :disabled="busy" @click="remove">{{active.edit?'取消编辑':'移除此张'}}</el-button></div>
+  <div v-if="!active.edit" class="batchTabs"><button v-for="(p,i) in queue" :key="p.token" :disabled="busy" :class="{selected:i===index}" @click="show(i)">{{i+1}}{{p.locating?'…':''}}</button></div>
   <canvas ref="canvas" aria-label="可拖动水印预览" style="touch-action:none;cursor:move" @pointerdown="!busy&&drag($event,active.cfg)"></canvas>
-  <small>拖动图片上的水印调整位置。可逐张设置，也可统一应用。</small>
+  <small v-if="active.edit">{{active.legacy?'旧照片使用当前模板与原保存时间，请核对地址。':'拖动水印调整位置。'}}保存仅更新水印图。</small>
+  <small v-else>拖动图片上的水印调整位置。可逐张设置，也可统一应用。</small>
   <div class="markTools">
    <el-select v-model="active.cfg.style" :disabled="busy"><el-option v-for="(v,k) in templates" :key="k" :value="k" :label="v"/></el-select>
    <el-select v-model="active.cfg.position" :disabled="busy"><el-option v-for="(v,k) in positions" :key="k" :value="k" :label="v"/></el-select>
@@ -149,19 +185,20 @@ async function save(){
    <el-button text :disabled="busy" @click="omit">跳过定位</el-button>
   </div>
   <el-input v-model="active.cfg.text" :disabled="busy" maxlength="60" clearable placeholder="自定义水印文字"/>
-  <div class="batchButtons">
+  <div v-if="!active.edit" class="batchButtons">
    <el-button :disabled="busy" @click="camera.click()">继续拍照</el-button>
    <el-button :disabled="busy" @click="album.click()">追加照片</el-button>
    <el-button v-if="queue.length>1" :disabled="busy" @click="applyAll">应用到全部</el-button>
   </div>
   <el-alert v-if="error" :title="error" type="error" @close="error=''"/>
-  <footer><el-button :disabled="busy" @click="reset">取消本批</el-button><el-button type="primary" :loading="busy" :disabled="queue.some(p=>p.locating)" @click="save">保存全部（{{queue.length}}）</el-button></footer>
+  <footer><el-button :disabled="busy" @click="reset">{{active.edit?'取消':'取消本批'}}</el-button><el-button type="primary" :loading="busy" :disabled="queue.some(p=>p.locating)" @click="save">{{active.edit?'保存修改':'保存全部（'+queue.length+'）'}}</el-button></footer>
  </div>
  <el-alert v-if="error&&!active" type="error" :title="error" @close="error=''"/>
- <div class="gallery">
-  <div v-for="p in list" :key="p.id">
+ <div v-if="!active" class="gallery">
+  <div v-for="p in list"  :key="p.id+'-'+p.version">
    <el-image lazy fit="contain" :src="url(p,'thumb')" :preview-src-list="[url(p,'marked'),url(p,'original')]" preview-teleported/>
    <small>保存于 {{new Date(p.saved).toLocaleString('zh-CN')}}</small>
+   <div class="photoActions"><el-button :disabled="busy" @click="editPhoto(p)">编辑水印</el-button><el-button type="danger" plain :disabled="busy" @click="deletePhoto(p)">删除</el-button></div>
    <a :href="url(p,'original')+'&download'" download>下载原图</a>
    <a :href="url(p,'marked')+'&download'" download>下载水印图</a>
   </div>
@@ -169,6 +206,7 @@ async function save(){
 </section>
 </template>
 <style scoped>
+.photoActions{display:flex;gap:10px;margin-top:10px}
 .photos{margin-top:22px}.photos h2{margin:0}.photos canvas{max-height:62vh;object-fit:contain;touch-action:auto;cursor:auto}
 .photos p{white-space:pre-line}.photos div>.el-button+.el-button{margin-left:8px}
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:18px;margin-top:20px}

@@ -1,4 +1,5 @@
 <script setup>
+import {Search,Calendar,ArrowDown,Plus,Box,Setting,Camera,ArrowRight,ArrowLeft} from '@element-plus/icons-vue'
 import Customers from './Customers.vue'
 import {regions} from './address'
 function parseAddress(address){
@@ -23,7 +24,7 @@ function parseAddress(address){
 
 import Photos from './Photos.vue'
 import Workspace from './Workspace.vue'
-import {nextTick,ref,onMounted,shallowRef,computed} from 'vue'
+import {nextTick,ref,onMounted,computed} from 'vue'
 import {api} from './api'
 import Signature from './Signature.vue'
 import PrintSlip from './PrintSlip.vue'
@@ -33,14 +34,11 @@ import Products from './Products.vue'
 import Catalog from './Catalog.vue'
 import {initial,full} from './address'
 import {validNumber} from './identity'
-const config=ref({}), install=shallowRef(null)
+const config=ref({})
 const online=ref(navigator.onLine)
 
 window.addEventListener('online',()=>online.value=true)
 window.addEventListener('offline',()=>online.value=false)
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();install.value=e})
-window.addEventListener('appinstalled',()=>install.value=null)
-async function installApp(){if(install.value){await install.value.prompt();install.value=null}}
 const products=ref([]), histories=ref([]), selected=ref(''), looking=ref(false)
 const previewPaper=ref(false)
 const draft=ref(null),drafts=ref([]),drawer=ref(false)
@@ -66,6 +64,7 @@ const editing=ref(null)
 let seq=0,autoPhone=''
 const page=ref('loading'), shop=ref(''), setup=ref(false), busy=ref(false)
 const credentials=ref({}), q=ref(''), rows=ref([]), order=ref({})
+const receiptPad=ref(),receiving=ref(false)
 const pad=ref(), confirmed=ref(false), notice=ref('')
 const code=id=>id.slice(0,8).toUpperCase()
 let timer
@@ -75,6 +74,7 @@ function message(text){
  timer=setTimeout(()=>notice.value='',4000)
 }
 function show(name){
+ if(name!=='home')clearTimeout(queryTimer)
  page.value=name
  notice.value=''
  window.scrollTo(0,0)
@@ -85,35 +85,69 @@ async function run(task){
  try{await task()}catch(e){message(e.message==='Failed to fetch'?'无法连接服务，请检查启动窗口':e.message)}
  finally{busy.value=false}
 }
-const tab=ref('dash'), stats=ref({}), category=ref('defaults'), todayOnly=ref(false)
-const labels={customers:'客户管理',dash:'工作台',orders:'送货单',settings:'设置',catalog:'商品管理',defaults:'开单设置',watermark:'水印设置',mobile:'手机安装',detail:'送货单详情',edit:'填写送货单',capture:'现场照片'}
+const tab=ref('dash'), stats=ref({}), category=ref('defaults'), dates=ref([]),pageNo=ref(1),total=ref(0),datePanel=ref(false),fromDay=ref(""),toDay=ref("")
+const dayOptions=computed(()=>[
+ {label:'全部',value:'',count:stats.value.total},
+ {label:'今天',value:stats.value.day,count:stats.value.due},
+ {label:'明天',value:stats.value.next,count:stats.value.tomorrow}
+])
+const chosenDay=computed(()=>!dates.value?.length?'':dates.value[0]===dates.value[1]?dates.value[0]:null)
+function pickDay(day){
+ dates.value=day?[day,day]:[]
+ searchNow()
+}
+let queryTimer
+function queueSearch(){clearTimeout(queryTimer);queryTimer=setTimeout(searchNow,350)}
+function searchNow(){
+ clearTimeout(queryTimer)
+ if(page.value!=='home'||tab.value!=='orders')return
+ if(busy.value){queueSearch();return}
+ run(home)
+}
+const settingsLinks=[['defaults',Setting],['catalog',Box],['watermark',Camera]]
+const labels={customers:'客户管理',dash:'工作台',orders:'送货单',settings:'设置',catalog:'商品管理',defaults:'开单设置',watermark:'水印设置',detail:'送货单详情',edit:'填写送货单',capture:'现场照片'}
 const active=computed(()=>page.value==='customers'?'customers':page.value==='settings'?'defaults':page.value==='home'?tab.value:'orders')
-const title=computed(()=>page.value==='settings'?'设置':labels[page.value]||labels[active.value])
+const title=computed(()=>page.value==='settings'?(labels[category.value]||'设置'):labels[page.value]||labels[active.value])
 function go(key){
  if(busy.value)return
  if(page.value==='edit'&&!window.confirm('离开后未保存的填写内容会丢失。确认离开？'))return
  if(key==='customers'){order.value={};show('customers');return}
+ if(key==='settings'){category.value='';show('settings');return}
  if(key==='logout')return logout()
  if(key==='new')return edit()
- if(['defaults','catalog','watermark','mobile'].includes(key)){
+ if(['defaults','catalog','watermark'].includes(key)){
   run(async()=>{await loadSettings();category.value=key;show('settings')})
   return
  }
  run(async()=>{
-  if(key!=='orders'||tab.value!=='orders'){q.value='';todayOnly.value=false}
+  if(key!=='orders'||tab.value!=='orders'){q.value='';dates.value=[]}
   await openTab(key)
  })
 }
-async function openTab(key){
- const [info,result]=await Promise.all([api('overview'),key==='dash'?null:api('orders?q='+encodeURIComponent(q.value)+'&today='+Number(todayOnly.value))])
- stats.value=info.stats;rows.value=result||info.recent
+function chooseRange(){
+ fromDay.value=dates.value[0]||''
+ toDay.value=dates.value[1]||''
+ datePanel.value=true
+}
+function applyRange(){
+ const a=fromDay.value||toDay.value,b=toDay.value||a
+ dates.value=a?[a,b].sort():[]
+ datePanel.value=false
+ searchNow()
+}
+async function openTab(key,n=1){
+ const params={q:q.value.trim(),start:dates.value[0],end:dates.value[1],grouped:true,page:n}
+ const [info,result]=await Promise.all([api('overview'),key==='dash'?null:api('order-report',params)])
+ stats.value=info.stats
+ pageNo.value=result?.page||1
+ total.value=result?.total||0
+ if(n>1){
+  rows.value=Array.from(new Map([...rows.value,...result.rows].map(o=>[o.id,o])).values())
+  return
+ }
+ rows.value=result?.rows||info.recent
  order.value={};tab.value=key
  show('home')
-}
-function filterDay(today){
- if(busy.value)return
- todayOnly.value=today
- run(home)
 }
 function shoot(o){
  run(async()=>{
@@ -128,7 +162,7 @@ function backToList(){
 async function home(){await openTab('orders')}
 async function init(){
  const state=await api('state')
- setup.value=state.setup
+ setup.value=false
  shop.value=state.shop
  if(shop.value)await openTab('dash')
  else show('login')
@@ -137,7 +171,7 @@ onMounted(()=>run(init))
 function login(){
  if(setup.value&&credentials.value.repeat!==credentials.value.pass)return message('两次密码不一致')
  run(async()=>{
-  await api('login',credentials.value)
+  await api(setup.value?'register':'login',credentials.value)
   credentials.value={}
   await init()
  })
@@ -153,7 +187,12 @@ function blank(phone=''){
  const now=new Date()
  now.setDate(now.getDate()+cfg.days)
  const day=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
- const items=cfg.items.map(i=>({...products.value.find(p=>p.id===i.id),qty:i.qty})).filter(i=>i.name)
+ const items=cfg.items.map(i=>{
+  const p=products.value.find(p=>p.id===i.id)
+  if(!p)return null
+  const {models,...product}=p
+  return {...product,qty:i.qty,spec:models?.length===1?models[0]:''}
+ }).filter(Boolean)
  if(!items.length)items.push({name:'',code:'',unit:cfg.unit,qty:cfg.qty})
  return {company:cfg.company,driver:cfg.driver,notice:cfg.notice,name:'',phone,address:'',day,goods:'',note:cfg.note,region:{...cfg.region,street:''},items,number:'',masked:'',reuse:''}
 }
@@ -206,7 +245,7 @@ function fillCustomer(o,exact){
  }
  const region=JSON.parse(o.region||'null')||(o.profile?parseAddress(o.address):null)
  Object.assign(order.value,{name:o.name,address:o.address,region:region||{...initial(),province:'',city:'',area:''},legacy:region?'':o.address,day:exact?o.day:order.value.day,note:exact||config.value.historyNote&&(!o.profile||o.sourceId)?o.note:config.value.note,
-  items:exact?current:config.value.historyGoods&&current.length?current:order.value.items,masked:o.masked,reuse:o.masked?(o.sourceId||o.id):''})
+  items:exact?current:config.value.historyGoods&&current.length?current:order.value.items,masked:o.masked,docVersion:o.docVersion,reuse:o.masked?o.id:''})
 }
 async function lookup(id=''){
  const n=++seq,phone=order.value.phone
@@ -243,14 +282,21 @@ function sign(){
  const chosen=[]
  for(const item of o.items){
   item.name=item.name.trim()
+  if(!item.name&&item.spec?.trim())return message('请先选择型号对应的商品或补充商品名称')
   if(!item.name)continue
   item.unit=item.unit.trim()
   if(!Number.isInteger(item.qty)||item.qty<1)return message('请填写正确的商品数量')
   if(item.name.length>100)return message('商品名称最多 100 字，请修改后提交')
   if(!item.id){
-   const matches=products.value.filter(p=>p.name===item.name&&(!item.unit||p.unit===item.unit))
-   if(matches.length===1)Object.assign(item,matches[0])
-   else if(matches.length>1)return message('有多个同名商品，请从商品库选择对应编号')
+   const same=products.value.filter(p=>p.name===item.name&&(!item.unit||p.unit===item.unit))
+   const matching=same.filter(p=>p.models?.includes(item.spec?.trim()))
+   // A new model must not inherit an arbitrary SKU from a same-name product.
+   const matches=matching.length?matching:item.spec?.trim()&&same.length>1?same.filter(p=>!p.code):same
+   if(matches.length===1){
+    const {id,code,unit}=matches[0]
+    Object.assign(item,{id,code,unit})
+   }
+   else if(matches.length>1)return message('有多个同名商品，请在搜索结果中选择对应型号')
   }
   item.spec=(item.spec||'').trim()
   item.memo=(item.memo||'').trim()
@@ -279,6 +325,7 @@ function sign(){
  }
  order.value.id=crypto.randomUUID()
  confirmed.value=false
+ receiving.value=false
  show('sign')
 }
 async function detail(id,revision){
@@ -286,12 +333,18 @@ async function detail(id,revision){
  previewPaper.value=false
  show('detail')
 }
+function nextSignature(){
+ if(!pad.value.complete())return message('请先完整签写姓名')
+ notice.value=''
+ receiving.value=true
+}
 function save(){
- if(!pad.value.lines.length)return message('请先手写签名')
+ if(!pad.value.complete())return message('请先完整签写姓名')
+ if(!receiptPad.value?.complete())return message('请手写“货已收”三个字')
  if(!confirmed.value)return message('请勾选确认信息无误')
  run(async()=>{
-  const {id}=await api('orders',{...order.value,lines:pad.value.lines,draft:draft.value,confirmed:true})
-  q.value='';todayOnly.value=false;tab.value='orders'
+  const {id}=await api('orders',{...order.value,lines:pad.value.lines,receiptLines:receiptPad.value.lines,draft:draft.value,confirmed:true})
+  q.value='';dates.value=[];tab.value='orders'
   await detail(id)
   message('送货单已保存')
  })
@@ -306,46 +359,66 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
 }}))
 </script>
 <template>
-<Workspace v-if="shop&&page!=='sign'&&['home','settings','customers'].includes(page)" section="nav" :active="active" :busy="busy" @go="go"/>
+<Workspace v-if="shop&&page!=='sign'&&['home','settings','customers'].includes(page)" section="nav" :active="active" :busy="busy" @go="key=>go(key==='defaults'?'settings':key)"/>
 <header v-if="shop&&page!=='sign'" class="workHeader"><div>
- <strong><img width="30" height="30" src="/icon-192.png" alt=""/>{{page==='home'&&tab==='dash'?'国补管理':title}}</strong>
- <aside><b>{{shop}}</b><el-button v-if="page==='home'&&tab==='orders'" text type="primary" @click="edit()">＋ 新建</el-button>
- <el-button v-if="page==='settings'" text @click="logout">退出登录</el-button>
- <el-button v-else-if="page==='home'&&tab==='dash'" text type="primary" @click="go('defaults')">设置</el-button>
+ <el-button v-if="page==='settings'&&category" link :icon="ArrowLeft" aria-label="返回设置" @click="go('settings')"/>
+ <strong>{{page==='home'&&tab==='dash'?'首页':page==='edit'?(editing?'编辑送货单':'新建送货单'):title}}</strong>
+ <aside><b v-if="page==='home'||page==='customers'" class="companyLabel" :title="shop">{{shop}}</b><el-button v-if="page==='home'||page==='customers'" :icon="Plus" type="primary" @click="edit()">开单</el-button>
+ <el-button v-if="page==='settings'&&!category" text @click="logout">退出登录</el-button>
+
  </aside>
 </div></header>
 <main :class="{workspace:shop&&page!=='sign',withDock:['home','settings','customers'].includes(page)}">
  <el-alert v-if="!online" type="warning" title="网络已断开，请恢复连接后再查询或提交" :closable="false"/>
  <section v-if="page==='loading'" class="panel">{{busy?'正在连接门店服务…':'无法连接门店服务，请检查网络。'}} <el-button v-if="!busy" @click="run(init)">重试</el-button></section>
- <section v-else-if="page==='login'&&setup" class="panel"><h2>请先在管理端创建商家账号</h2><el-button @click="run(init)">已创建，刷新</el-button></section>
- <el-form v-else-if="page==='login'" class="panel login" label-position="top" @submit.prevent="login">
-  <small>国补管理 / 手机端</small><h1>{{setup?'创建商家账号':'商家登录'}}</h1>
-  <el-form-item v-if="setup" label="门店名称"><el-input name="shop" required maxlength="60" v-model="credentials.shop"/></el-form-item>
-  <el-form-item label="商家账号"><el-input name="user" required maxlength="40" autocomplete="username" v-model="credentials.user"/></el-form-item>
-  <el-form-item label="登录密码"><el-input name="pass" type="password" show-password required minlength="8" maxlength="128" placeholder="至少 8 位" :autocomplete="setup?'new-password':'current-password'" v-model="credentials.pass"/></el-form-item>
-  <el-form-item v-if="setup" label="再次输入密码"><el-input type="password" required autocomplete="new-password" v-model="credentials.repeat"/></el-form-item>
-  <el-button type="primary" native-type="submit" :loading="busy">{{setup?'创建并登录':'登录'}}</el-button>
+ <el-form v-else-if="page==='login'" class="panel login accountForm" label-position="top" @submit.prevent="login">
+  <div class="loginTitle"><img width="42" height="42" src="/icon-192.png?v=blue" alt="">国补管理</div>
+  <h1>{{setup?'注册账号':'账号登录'}}</h1>
+  <el-form-item v-if="setup" label="公司名称" required><el-input name="shop" required maxlength="60" autocomplete="organization" placeholder="请输入公司全称" v-model.trim="credentials.shop"/></el-form-item>
+  <el-form-item label="登录账号" required><el-input name="user" required maxlength="40" autocomplete="username" placeholder="请输入登录账号" v-model.trim="credentials.user"/></el-form-item>
+  <el-form-item label="密码" required><el-input name="pass" type="password" show-password required minlength="8" maxlength="128" placeholder="至少 8 位" :autocomplete="setup?'new-password':'current-password'" v-model="credentials.pass"/></el-form-item>
+  <el-form-item v-if="setup" label="确认密码" required><el-input type="password" required show-password autocomplete="new-password" placeholder="再次输入密码" v-model="credentials.repeat"/></el-form-item>
+  <el-form-item v-if="setup" label="邀请码" required><el-input v-model.trim="credentials.invite" maxlength="80" required autocomplete="off" placeholder="请输入邀请码"/></el-form-item>
+  <el-button type="primary" native-type="submit" :loading="busy">{{setup?'注册并登录':'登录'}}</el-button>
+  <el-button link type="primary" :disabled="busy" @click="setup=!setup;credentials={};notice=''">{{setup?'已有账号，返回登录':'还没有账号？注册账号'}}</el-button>
  </el-form>
  <Customers v-else-if="page==='customers'" @notify="message" @new-order="o=>edit({phone:o.phone,id:'profile-'+o.id})"/>
  <template v-else-if="page==='home'">
-  <section v-if="tab!=='dash'">
-   <form class="bar filterBar" @submit.prevent="run(home)"><el-input clearable v-model="q" placeholder="姓名、手机号、地址或单号" aria-label="查询资料" @clear="run(home)"/><el-button type="primary" native-type="submit" :loading="busy">查询</el-button></form>
-
-   <div class="orderTabs"><button :class="{on:!todayOnly}" @click="filterDay(false)">全部</button><button :class="{on:todayOnly}" @click="filterDay(true)">今日送货 {{stats.due}}</button><button @click="openDrafts">草稿箱 {{stats.drafts}}</button></div>
-   <p v-if="rows.length===100" class="resultCount">共显示 {{rows.length}} 条记录{{rows.length===100?'（仅显示最近 100 条）':''}}</p>
+  <section v-if="tab==='orders'" class="orderFilters">
+   <form class="phoneSearch" @submit.prevent="searchNow">
+    <el-input v-model="q" :prefix-icon="Search" type="search" clearable maxlength="250" placeholder="搜索姓名、手机号、地址或单号" aria-label="查询送货单" @input="queueSearch" @keydown.enter.prevent="searchNow"/>
+    <button type="button" :disabled="busy" @click="chooseRange"><el-icon><Calendar/></el-icon>送货日期<el-icon><ArrowDown/></el-icon></button>
+   </form>
+   <div class="dayNav" aria-label="送货日期快捷筛选">
+    <button v-for="opt in dayOptions" :key="opt.label" :disabled="busy" :class="{selectedDay:chosenDay===opt.value}" @click="pickDay(opt.value)">{{opt.label}}<span>{{opt.count}}</span></button>
+    <button :disabled="busy" @click="openDrafts">草稿箱<span>{{stats.drafts}}</span></button>
+   </div>
+   <el-tag v-if="dates.length&&!dayOptions.some(o=>o.value===chosenDay)" closable @close="pickDay('')">{{dates.join(' 至 ')}}</el-tag>
+   <el-drawer v-model="datePanel" direction="btt" size="auto" title="送货日期" append-to-body class="phoneDates">
+    <label>开始日期<input type="date" v-model="fromDay"></label>
+    <label>结束日期<input type="date" v-model="toDay"></label>
+    <footer><el-button @click="datePanel=false;pickDay('')">清空</el-button><el-button type="primary" @click="applyRange">确定</el-button></footer>
+   </el-drawer>
   </section>
   <Workspace :section="tab"  :shop="shop" :busy="busy" :stats="stats" :rows="rows" @go="go" @edit="o=>modify(o.id)" @again="edit" @open="o=>run(()=>detail(o.id))" @shoot="shoot"/>
+  <el-button class="loadOrders" v-if="tab==='orders'&&pageNo*30<total" :loading="busy" @click="run(()=>openTab('orders',pageNo+1))">加载更多（{{rows.length}} / {{total}}）</el-button>
  </template>
  <template v-else-if="page==='settings'">
   
-  <Catalog :key="category" :start-tab="category" class="settingsPanel" :shop="shop" :config="config" :products="products" :install="install" @install="installApp" @notify="message" @saved="config=$event" @imported="products=$event"/>
+  <section v-if="!category" class="settingsIndex">
+   <div class="shopIdentity"><b>{{shop.slice(0,1)}}</b><div>{{shop}}<small>管理员</small></div></div>
+   <button v-for="[key,icon] in settingsLinks" :key="key" :disabled="busy" @click="go(key)">
+    <el-icon><component :is="icon"/></el-icon>{{labels[key]}}<el-icon><ArrowRight/></el-icon>
+   </button>
+  </section>
+  <Catalog v-else :key="category" :start-tab="category" class="settingsPanel" :shop="shop" :config="config" :products="products" @notify="message" @saved="config=$event" @imported="products=$event"/>
  </template>
  <template v-else-if="page==='edit'">
-  <div class="bar tools"><h1>{{editing?'编辑送货单':'新建送货单'}}</h1><el-button text @click="backToList">返回列表</el-button></div>
+  <div class="bar tools"><el-button text :icon="ArrowLeft" @click="backToList">返回列表</el-button></div>
   <el-form class="panel" label-position="top" @submit.prevent="sign"><small v-if="!editing">01 / 02　填写资料</small><small v-else>单号 #{{code(editing.id)}} · 直接保存修改，原签名保留在历史版本</small><h2>收货信息</h2>
    <el-form-item label="手机号码" required><el-input name="phone" type="tel" inputmode="numeric" maxlength="11" placeholder="输入 11 位手机号查询历史资料" :model-value="order.phone" @input="v=>{order.phone=v;lookup()}"/></el-form-item>
    <p v-if="looking">正在查询…</p>
-   <el-form-item v-else-if="histories.length" label="已找到历史资料，请核对本次送货信息">
+   <el-form-item v-else-if="histories.length" label="当前客户已存在，下拉引入客户信息">
     <el-select v-model="selected" @change="applyHistory"><el-option value="" label="不使用历史资料"/>
      <el-option v-for="h in histories" :key="h.id" :value="h.id" :label="h.profile?'客户档案 · '+h.name+' · '+h.address:[h.day,h.name,h.address,'#'+code(h.id)].join(' · ')"/>
     </el-select>
@@ -368,13 +441,20 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
  <section v-else-if="page==='sign'" class="panel">
   <small>02 / 02　客户签字</small><h1>请核对送货信息</h1>
   <OrderInfo :order="order"/>
-  <Signature ref="pad" :disabled="busy"/>
-  <el-checkbox class="check" :disabled="busy" v-model="confirmed">我已核对以上送货信息，确认无误。</el-checkbox>
-  <footer><el-button :disabled="busy" @click="show('edit')">返回修改</el-button>
-  <el-button type="primary" id="save" :disabled="busy" @click="save">确认签字并提交</el-button></footer>
+  <div v-show="!receiving">
+   <Signature ref="pad" :disabled="busy" label="1 / 2　客户签名"/>
+   <footer><el-button :disabled="busy" @click="show('edit')">返回修改</el-button>
+    <el-button type="primary" :disabled="busy" @click="nextSignature">下一步 · 确认收货</el-button></footer>
+  </div>
+  <div v-if="receiving">
+   <Signature ref="receiptPad" :disabled="busy" label="2 / 2　请手写“货已收”" hint="请在此处手写“货已收”"/>
+   <el-checkbox class="check" :disabled="busy" v-model="confirmed">我已核对送货信息，确认已收到货物。</el-checkbox>
+   <footer><el-button :disabled="busy" @click="receiving=false;confirmed=false;notice=''">返回签名</el-button>
+    <el-button type="primary" id="save" :disabled="busy" @click="save">确认签字并提交</el-button></footer>
+  </div>
  </section>
  <template v-else-if="page==='detail'">
-  <div class="bar tools"><el-button text id="home" @click="backToList">← 返回列表</el-button><el-button type="primary" @click="printOrder">打印 / 保存 PDF</el-button></div>
+  <div class="bar tools"><el-button text id="home" @click="backToList">← 返回列表</el-button></div>
   <div class="versions" v-if="order.versions.length">
     <el-button v-if="order.historical" @click="run(()=>detail(order.id))">返回最新版</el-button>
     <el-dropdown @command="v=>run(()=>detail(order.id,v))">
@@ -384,11 +464,15 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
      </el-dropdown-menu></template>
     </el-dropdown>
   </div>
-  <div class="versions"><el-button text type="primary" @click="previewPaper=!previewPaper">{{previewPaper?'收起打印预览':'查看打印预览'}}</el-button></div>
+  <div class="tools printPair">
+   <el-button type="primary" plain @click="previewPaper=!previewPaper">{{previewPaper?'收起打印预览':'查看打印预览'}}</el-button>
+   <el-button type="primary" @click="printOrder">打印 / 保存 PDF</el-button>
+  </div>
   <PrintSlip v-show="previewPaper" :key="'print'+order.id+'-'+order.revision" :order="order" :shop="shop"/>
   <article class="panel"  :key="order.id+'-'+order.revision"><small>{{shop}}</small><h1>{{order.revision?'送货单':'送货信息确认单'}}</h1><b v-if="order.historical">历史版本 · 非当前送货单</b><p>单号 #{{code(order.id)}}</p>
    <OrderInfo :order="order"/>
    <section v-if="!order.revision"><b>客户签名</b>　已核对以上送货信息，确认无误。<Signature :saved="order.lines"/>
+    <template v-if="order.receiptLines?.length"><b>收货确认</b><Signature :saved="order.receiptLines" label="手写收货确认"/></template>
     <p>签字提交时间　{{new Date(order.created).toLocaleString('zh-CN',{hour12:false})}}</p>
    </section>
   </article>

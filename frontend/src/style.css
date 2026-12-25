@@ -264,3 +264,92 @@ main.workspace{margin:0 0 0 var(--rail);width:calc(100% - var(--rail));padding:2
  .deliveryCalendar .el-picker-panel__body{margin-left:0!important;min-width:0!important;width:100%}
  .deliveryCalendar .el-picker-panel__content{width:auto;margin:10px}
 }
+
+@media screen{
+ :root,body,#app{--el-color-primary:#225de5;--el-color-primary-light-9:#edf3ff;--el-border-radius-base:8px;background:#f4f6fa;color:#182840;font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+ .workspace .panel,.workspace .quick,.workspace .summary,.workspace .orderCard{border-radius:14px;box-shadow:0 3px 9px #14295903;border:1px solid #e7ecf3}
+ .workHeader{background:#fff;border-color:#e7ecf3}
+ .dayNav,.dayNav button{display:flex;align-items:center}
+ .dayNav{padding:0 23px;gap:28px;border-bottom:1px solid #e7ecf3;background:white}
+ .dayNav button{height:56px;border:0;padding:0 3px;gap:8px;background:none;cursor:pointer;color:#61718b;font:inherit;font-size:15px;white-space:nowrap}
+ .dayNav button span{font-size:12px;padding:1px 7px;border-radius:6px;background:#f0f3f8}
+ .dayNav .selectedDay{color:#225de5;box-shadow:inset 0 -3px #225de5;font-weight:600}
+ .dayNav .selectedDay span{background:#eaf1ff}
+ .summary .totals>div,.summary .totals>div:first-child{background:white;border-radius:0;text-align:center;padding:4px}
+ .summary .totals>div+div{border-left:1px solid #e7ecf3}
+ .summary .totals>div b{color:#182840}
+ .workspace .quick button .el-icon{background:#edf3ff;color:#225de5;border-radius:12px}
+ .workspace .el-form-item__label{font-weight:500;color:#35455d}
+ .workspace .el-input__wrapper,.workspace .el-select__wrapper{border-radius:8px}
+ .workspace h2{font-size:18px;color:#182840}
+ .workspace h3{font-size:16px;color:#273956}
+ .workspace .draftBar{gap:10px}
+ .workspace .draftBar .el-button{margin:0}
+ .workspace .bar.tools{margin-bottom:12px}
+}
+
+@media screen{
+ :root{--rail:212px}
+ .rail{padding:0 14px;gap:3px;box-shadow:none}
+ .rail .brand{height:72px;flex:none;padding:0 12px;font-size:20px;color:#182840}
+ .rail .brand i{background:#225de5;border-radius:10px;color:white;width:35px;height:35px;font-size:23px}
+ .rail small{letter-spacing:0;color:#8794a9;margin:20px 14px 8px}
+ .rail button{border-radius:8px;padding:0 16px;height:45px;color:#475873;font-size:15px}
+ .rail .chosen{color:#225de5;background:#edf3ff}
+ .storeUser{margin-top:auto;border-top:1px solid #e7ecf3;padding:15px 4px;display:flex;align-items:center;gap:9px;font-size:14px}
+ .storeUser>span{display:grid;place-items:center;flex:none;height:36px;width:36px;border-radius:50%;background:#edf3ff;color:#225de5;font-weight:600}
+ .storeUser>div{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ .storeUser small{margin:0}
+ .rail .exit{padding:6px;margin:0 0 0 auto;height:35px}
+ .workHeader>div{height:68px;padding:0 30px}
+ main.workspace{padding:25px 28px 70px}
+ .workspace .orderList{padding:0;overflow:hidden}
+ .orderList .searchOrders{margin:0;padding:18px 22px;max-width:none}
+ .orderList .searchOrders>.el-input{min-width:208px;max-width:350px}
+ .orderList .searchOrders .el-range-editor{width:282px;flex:none}
+ .orderList .orderButtons{margin-left:auto}
+ .orderList .orderButtons .el-button+.el-button,.orderList .rowOps .el-button+.el-button{margin-left:0}
+ .orderList .reportTools{margin:0;padding:10px 22px;background:#edf4ff;color:#2459c1}
+ .orderList .reportTools .el-button{height:34px}
+ .orderList .el-table{--el-table-border-color:#edf1f6;--el-table-header-text-color:#66768e;--el-table-header-bg-color:#f7f9fc;--el-table-text-color:#182840}
+ .orderList .el-table .el-table__cell{padding:10px 0;height:69px}
+ .orderList .el-table .el-table__header th{height:44px;padding:0;font-weight:500}
+ .orderList .el-table th .cell{font-size:13px}
+ .orderList .el-table__header-wrapper{border-radius:0}
+ .orderList .el-table small{font-size:13px;color:#64758e}
+ .orderList .serial{font-family:Consolas,monospace}
+ .rowOps{display:flex;gap:13px;align-items:center}
+ .orderList .el-pagination{margin:0;padding:15px 22px}
+ .orderList .el-pagination__total{margin-right:auto}
+ .workspace .settingsPanel.grouped{background:none;border:0;box-shadow:none}
+}
+@media screen and (max-width:1100px){
+ :root{--rail:170px}.rail{padding:0 8px}.rail .brand{font-size:17px;gap:8px}
+ main.workspace{padding:16px}
+}
+
+@media screen{
+ .workHeader.wide,main.workspace.wide{margin-left:0;width:100%}
+ .workHeader>div>.el-button{font-size:19px;color:#455978}
+ .orderList .el-input__inner::-webkit-search-cancel-button{display:none}
+ .orderList .el-table .cell.el-tooltip{white-space:nowrap}
+ .workspace .orderList .searchOrders .el-input__wrapper{box-shadow:0 0 0 1px #dbe2ec inset}
+ .workspace .orderList .searchOrders .is-focus{box-shadow:0 0 0 1px #225de5 inset}
+ .workspace .panel:not(.records,.settingsPanel){border-radius:14px}
+}
+
+@media screen{
+ .panel.accountForm{margin:5vh auto;max-width:min(430px,94vw);border-radius:18px;padding:clamp(20px,5vw,36px)}
+ .accountForm .loginTitle{display:flex;align-items:center;justify-content:center;gap:12px;color:#182840;font-size:22px;font-weight:650}
+ .loginTitle img{border-radius:12px}
+ .accountForm h1{text-align:center;font-size:18px;margin:20px 0}
+ .accountForm .el-button{margin:0;width:100%}
+ .accountForm .el-button.is-link{margin-top:19px}
+}
+
+@media screen{
+ .workspace .quick button{border-radius:12px;transition:color .16s ease}
+ .workspace .quick button .el-icon{transition:color .16s ease,background-color .16s ease}
+ .workspace .quick button:is(:hover,:focus-visible){background:transparent;color:#225de5}
+ .workspace .quick button:is(:hover,:focus-visible) .el-icon{background:#225de5;color:white}
+}

@@ -41,16 +41,17 @@ function prepare(rows){
  const head=rows[0]
  let name=head.findIndex(v=>['商品名称','名称','品名','商品','产品名称'].includes(v))
  let code=head.findIndex(v=>['商品编号','编号','货号','编码','商品编码','SKU','条码'].includes(v))
+ let spec=head.findIndex(v=>['规格型号','规格','型号','商品型号','产品型号','规格/型号'].includes(v))
  let unit=head.findIndex(v=>['单位','计量单位'].includes(v))
  if(name>=0)rows.shift()
  else{
-  if(head.length>3)throw Error('请添加表头，至少包含「商品名称」')
-  name=0;code=1;unit=2
+  if(head.length>4)throw Error('请添加表头，至少包含「商品名称」')
+  name=0;code=1;unit=2;spec=3
  }
  if(!rows.length||rows.length>3000)throw Error('每次请导入 1 至 3000 行商品')
  preview.value=rows.map((r,i)=>{
-  const p={name:r[name]||'',code:r[code]||'',unit:r[unit]||''}
-  if(!p.name||p.name.length>100||p.code.length>50||p.unit.length>12)throw Error('请检查第 '+(i+1)+' 行商品的名称、编号和单位')
+  const p={name:r[name]||'',code:r[code]||'',spec:r[spec]||'',unit:r[unit]||''}
+  if(!p.name||p.name.length>100||p.code.length>50||p.spec.length>80||p.unit.length>12)throw Error('请检查第 '+(i+1)+' 行商品的名称、编号、规格型号和单位')
   return p
  })
 }
@@ -81,7 +82,7 @@ function upload(){
  })
 }
 const filter=ref('')
-const list=computed(()=>props.products.filter(p=>(p.name+' '+p.code).toLowerCase().includes(filter.value.trim().toLowerCase())).slice(0,50))
+const list=computed(()=>props.products.filter(p=>[p.name,p.code,...(p.models||[])].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())).slice(0,50))
 </script>
 <template>
 <section class="panel" :class="{grouped:tab==='defaults'}">
@@ -120,25 +121,25 @@ const list=computed(()=>props.products.filter(p=>(p.name+' '+p.code).toLowerCase
  </el-form>
  </el-tab-pane>
  <el-tab-pane label="商品库" name="catalog">
- <h3>导入商品</h3><p>支持 XLSX 第一张表、CSV 或粘贴。每行依次为商品名称、编号、单位，后两列可省略。同编号更新，无编号按名称和单位去重。</p>
+ <h3>导入商品</h3><p>支持 XLSX 第一张表、CSV 或粘贴。无表头时依次为商品名称、编号、单位、规格型号，后三列可省略。带表头可自定列顺序。同编号或无编号同名同单位的商品可添加多个型号。</p>
  <input hidden ref="fileInput" type="file" accept=".xlsx,.csv,.txt" @change="fileChanged">
  <el-button :disabled="busy" @click="fileInput.click()">选择文件</el-button>
  <el-input type="textarea" :rows="4" v-model="raw" :disabled="busy" @input="preview=[]" placeholder="从表格粘贴，或每行输入一个商品名"/>
  <el-button :disabled="busy||!raw.trim()" @click="run(()=>prepare(parse(raw)))">预览粘贴内容</el-button>
  <template v-if="preview.length">
  <h3>导入预览 · {{preview.length}} 行</h3>
- <el-table :data="preview" max-height="300"><el-table-column prop="name" label="名称"/><el-table-column prop="code" label="编号"/><el-table-column prop="unit" label="单位"/></el-table>
+ <el-table :data="preview" max-height="300"><el-table-column prop="name" label="名称"/><el-table-column prop="spec" label="规格型号"/><el-table-column prop="code" label="编号"/><el-table-column prop="unit" label="单位"/></el-table>
  <footer><el-button type="primary" :loading="busy" @click="upload">确认导入</el-button></footer>
  </template>
  <el-divider/><h3>商品库 · {{products.length}} 种</h3>
- <el-input clearable v-model="filter" placeholder="按名称或编号查询，显示前 50 条"/>
- <el-table :data="list" max-height="440"><el-table-column prop="name" label="名称"/><el-table-column prop="code" label="编号"/><el-table-column prop="unit" label="单位"/></el-table>
+ <el-input clearable v-model="filter" placeholder="按名称、型号或编号查询，显示前 50 条"/>
+ <el-table :data="list" max-height="440"><el-table-column prop="name" label="名称"/><el-table-column label="规格型号"><template #default="{row}">{{row.models?.join('、')}}</template></el-table-column><el-table-column prop="code" label="编号"/><el-table-column prop="unit" label="单位"/></el-table>
  </el-tab-pane>
  <el-tab-pane label="照片水印" name="watermark" lazy>
   <MarkSettings :shop="shop" @notify="v=>emit('notify',v)"/>
  </el-tab-pane>
  <el-tab-pane label="手机安装"  name="mobile">
- <h3>国补管理 · 手机端</h3><p v-if="!cfg.mobileOrigin"><a href="http://127.0.0.1:3622/" target="_blank" rel="noopener">在本机预览手机端</a></p>
+ <h3>国补管理 · 手机端</h3>
  <p v-if="cfg.mobileOrigin">手机端访问 <a :href="cfg.mobileOrigin">{{cfg.mobileOrigin}}</a></p>
  <el-alert v-else type="warning" :closable="false" title="当前仅限本机访问。手机连接需要先配置受信任的 HTTPS 地址，详见项目使用说明。"/>
  <p>iPhone 请在 Safari 中打开，点分享，再选「添加到主屏幕」。安卓请在浏览器菜单中选择「安装应用」或「添加到主屏幕」。</p>

@@ -5,6 +5,12 @@ const emit=defineEmits(['go','open','edit','again','shoot'])
 const tabs=[['dash','首页',House],['orders','送货单',Tickets],['customers','客户',User],['defaults','设置',Setting]]
 const actions=[['new','新建送货单',EditPen],['customers','客户管理',User],['orders','送货单查询',Search],['catalog','商品管理',Box]]
 const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})
+function dayLabel(day){
+ if(day===props.stats.day)return '今天'
+ if(day===props.stats.next)return '明天'
+ if(Date.parse(day)-Date.parse(props.stats.day)===172800000)return '后天'
+ return day.slice(0,4)+' 年'
+}
 </script>
 <template>
 <nav v-if="section==='nav'" class="dock" aria-label="主菜单">
@@ -32,20 +38,22 @@ const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',wee
   <div class="bar recentTitle"><h3>最近送货单</h3><el-button link type="primary" @click="emit('go','orders')">查看全部 <el-icon><ArrowRight/></el-icon></el-button></div>
  </template>
  <div class="cards">
-  <section v-for="o in rows" :key="o.id" class="orderCard">
-   <button class="openOrder" @click="emit('open',o)">
-    <div class="who"><b>{{o.name}}</b><span>{{o.day}} 送货</span></div>
-    <div class="where"><el-icon><Location/></el-icon>{{o.address}}</div>
-    <div class="when">{{o.phone.slice(0,3)}}****{{o.phone.slice(-4)}} <span>#{{o.id.slice(0,8).toUpperCase()}}</span></div>
-   </button>
-   <div class="cardActions">
-    <a :href="'tel:'+o.phone">拨打电话</a>
-    <el-button v-if="section==='orders'" text @click="emit('edit',o)">编辑</el-button>
-    <el-button v-if="section==='orders'" text @click="emit('again',o)">再开一单</el-button>
-    <el-button v-else text @click="emit('open',o)">查看单据</el-button>
-    <el-button class="photoAction" type="primary" @click="emit('shoot',o)"><el-icon><Camera/></el-icon> 拍照{{o.photos?" · "+o.photos:""}}</el-button>
+  <template v-for="(o,i) in rows" :key="o.id">
+   <div v-if="section==='orders'&&(!i||rows[i-1].day!==o.day)" class="deliveryGroup">
+    <b>{{dayLabel(o.day)}}</b><span>{{+o.day.slice(5,7)}} 月 {{+o.day.slice(8)}} 日</span><span>{{o.dayCount}} 单</span>
    </div>
-  </section>
+   <section class="deliveryItem">
+    <div class="contact"><b>{{o.name}}</b><a :href="'tel:'+o.phone" :aria-label="'拨打电话 '+o.phone">{{o.phone.slice(0,3)}} **** {{o.phone.slice(-4)}}</a><span>{{o.id.slice(0,8).toUpperCase()}}</span></div>
+    <button class="cardLink" @click="emit('open',o)" :aria-label="'查看'+o.name+'的送货单'">
+     <span v-if="section==='dash'">{{o.day}} 送货</span>
+     <span class="deliveryAddr"><el-icon><Location/></el-icon>{{o.address}}</span>
+    </button>
+    <div class="deliveryFoot">
+     <el-icon><Box/></el-icon><span>{{o.goods?.split('\n').join('、')}}</span>
+     <el-button class="takePhoto" :disabled="busy" @click="emit('shoot',o)"><el-icon><Camera/></el-icon> {{o.photos?'照片 '+o.photos:'拍照'}}</el-button>
+    </div>
+   </section>
+  </template>
  </div>
  <el-empty v-if="!rows.length" :image-size="78" description="暂无送货单"><el-button type="primary" @click="emit('go','new')">新建送货单</el-button></el-empty>
 </template>

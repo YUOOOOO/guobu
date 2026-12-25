@@ -1,6 +1,6 @@
 <script setup>
 import {ref,onMounted} from 'vue'
-const props=defineProps({saved:Array,disabled:Boolean})
+const props=defineProps({saved:Array,disabled:Boolean,label:{type:String,default:"客户签名"},hint:{type:String,default:"请在此处手写签名"}})
 const canvas=ref()
 const lines=[]
 const empty=ref(true)
@@ -35,13 +35,23 @@ function move(e){
 }
 function end(e){if(active===e.pointerId)active=null}
 function clear(){active=null;lines.length=0;draw(lines);empty.value=true}
-defineExpose({lines})
+function complete(){
+ let count=0,distance=0
+ for(const stroke of lines){
+  count+=stroke.length
+  for(let i=1;i<stroke.length;i++){
+   distance+=Math.hypot(stroke[i][0]-stroke[i-1][0],stroke[i][1]-stroke[i-1][1])
+  }
+ }
+ return count>=3&&distance>=500
+}
+defineExpose({lines,complete})
 </script>
 <template>
- <div v-if="!saved" class="bar"><h2>客户签名</h2><el-button text type="primary" :disabled="disabled" @click="clear">清除重签</el-button></div>
+ <div v-if="!saved" class="bar"><h2>{{label}}</h2><el-button text type="primary" :disabled="disabled" @click="clear">清除重签</el-button></div>
  <div :class="{pad:!saved}">
-  <canvas ref="canvas" width="1500" height="500" aria-label="客户手写签名"
+  <canvas ref="canvas" width="1500" height="500" :aria-label="label"
    @pointerdown="start" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end"></canvas>
-  <span v-if="!saved&&empty">请在此处手写签名</span>
+  <span v-if="!saved&&empty">{{hint}}</span>
  </div>
 </template>

@@ -8,16 +8,15 @@ const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',wee
 </script>
 <template>
 <nav v-if="section==='nav'" class="rail" aria-label="主菜单">
-  <div class="brand"><img width="36" height="36" src="/icon-192.png" alt="">国补管理</div>
-  <button class="createOrder" @click="emit('go','new')"><el-icon><Plus/></el-icon>新建送货单</button>
+  <div class="brand"><img width="35" height="35" style="filter:none" alt="" src="/icon-192.png?v=blue">国补管理</div>
  <template v-for="[key,label,icon] in nav" :key="key">
-  <small v-if="key==='dash'">业务管理</small>
+  <small v-if="key==='dash'">门店业务</small>
   <small v-if="key==='defaults'">系统设置</small>
   <button :disabled="busy" :class="{chosen:active===key}" :aria-current="active===key?'page':undefined" @click="emit('go',key)">
    <el-icon><component :is="icon"/></el-icon>{{label}}
   </button>
  </template>
- <button class="exit" @click="emit('go','logout')"><el-icon><SwitchButton/></el-icon>退出登录</button>
+ <div class="storeUser"><span>{{shop?.slice(0,1)}}</span><div>{{shop}}<small>管理员</small></div><button class="exit" @click="emit('go','logout')" title="退出登录" aria-label="退出登录"><el-icon><SwitchButton/></el-icon></button></div>
 </nav>
 <template v-else>
  <template v-if="section==='dash'">

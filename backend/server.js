@@ -7,6 +7,27 @@ const port = Number(process.env.DELIVERY_PORT || 3621)
 const host = '127.0.0.1:'+port
 const dir = process.env.DELIVERY_DATA || path.join(__dirname,'..','data')
 fs.mkdirSync(dir,{recursive:true})
+const mobilePath=path.join(dir,'mobile.json')
+const mobile=fs.existsSync(mobilePath)?JSON.parse(fs.readFileSync(mobilePath,'utf8')):null
+const adminOrigin=process.env.ADMIN_ORIGIN||'http://127.0.0.1:3620'
+const mobileOrigin=process.env.MOBILE_ORIGIN||(mobile?new URL(mobile.origin).origin:null)
+for(const origin of [process.env.ADMIN_ORIGIN,process.env.MOBILE_ORIGIN].filter(Boolean)){
+ if(!origin.startsWith('https://')||new URL(origin).origin!==origin)throw Error('请填写规范的 HTTPS 来源，不加末尾斜杠')
+}
+if(adminOrigin===mobileOrigin)throw Error('请分别配置两个域名')
+const sessions = new Map()
+let failures=[]
+const token=()=>randomBytes(32).toString('hex')
+function check(ok,message='请检查填写的资料',status=400){
+ if(!ok) throw Object.assign(new Error(message),{status})
+}
+function field(x,max,min=1){
+ check(typeof x==='string' && x.trim().length>=min && x.length<=max)
+ return x.trim()
+}
+
+function openCompany(dir){
+ fs.mkdirSync(dir,{recursive:true,mode:0o700})
 const db = new DatabaseSync(path.join(dir,'store.sqlite'))
 db.exec(`CREATE TABLE IF NOT EXISTS merchant(id INTEGER PRIMARY KEY CHECK(id=1),shop TEXT,user TEXT,salt TEXT,hash BLOB);
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,created TEXT,name TEXT,phone TEXT,address TEXT,day TEXT,goods TEXT,note TEXT,signature TEXT)`)
@@ -24,6 +45,18 @@ function atomic(fn){
  try{const result=fn();db.exec('COMMIT');return result}
  catch(e){db.exec('ROLLBACK');throw e}
 }
+// A catalog entry can be sold in more than one specification.
+if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='product_models'").get()){
+ atomic(()=>{
+  db.exec('CREATE TABLE product_models(productId INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,spec TEXT NOT NULL,PRIMARY KEY(productId,spec))')
+  db.exec(`INSERT OR IGNORE INTO product_models(productId,spec)
+   SELECT p.id,trim(j.value ->> '$.spec')
+   FROM order_info i, json_each(CASE WHEN json_valid(i.items) THEN i.items ELSE '[]' END) j
+   JOIN products p ON p.id=(j.value ->> '$.id') AND p.name=(j.value ->> '$.name')
+   WHERE length(trim(j.value ->> '$.spec')) BETWEEN 1 AND 80`)
+ })
+}
+const rememberModel=db.prepare('INSERT OR IGNORE INTO product_models(productId,spec) VALUES(?,?)')
 function productLabel(p){return (p.code?'['+p.code+'] ':'')+p.name}
 const {createCipheriv,createDecipheriv}=require('node:crypto')
 db.exec('CREATE TABLE IF NOT EXISTS identity_docs(orderId TEXT PRIMARY KEY REFERENCES orders(id),sealed BLOB NOT NULL)')
@@ -31,7 +64,7 @@ db.exec('CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,version INTEGER N
 const keyPath=path.join(dir,'identity.key')
 function identityKey(){
  if(!fs.existsSync(keyPath)){
-  check(!db.prepare('SELECT 1 FROM identity_docs UNION ALL SELECT 1 FROM drafts LIMIT 1').get(),'身份证密钥缺失，请恢复备份')
+  check(!db.prepare('SELECT 1 FROM identity_docs UNION ALL SELECT 1 FROM drafts UNION ALL SELECT 1 FROM customer_docs LIMIT 1').get(),'身份证密钥缺失，请恢复备份')
   fs.writeFileSync(keyPath,randomBytes(32),{flag:'wx',mode:0o600})
  }
  return fs.readFileSync(keyPath)
@@ -56,14 +89,6 @@ function unseal(data,id){
 function masked(n){return n?n.slice(0,3)+'***********'+n.slice(-4):''}
 const {validNumber}=require('./identity.cjs')
 db.exec('CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1),config TEXT NOT NULL)')
-const mobilePath=path.join(dir,'mobile.json')
-const mobile=fs.existsSync(mobilePath)?JSON.parse(fs.readFileSync(mobilePath,'utf8')):null
-const adminOrigin=process.env.ADMIN_ORIGIN||'http://127.0.0.1:3620'
-const mobileOrigin=process.env.MOBILE_ORIGIN||(mobile?new URL(mobile.origin).origin:null)
-for(const origin of [process.env.ADMIN_ORIGIN,process.env.MOBILE_ORIGIN].filter(Boolean)){
- if(!origin.startsWith('https://')||new URL(origin).origin!==origin)throw Error('请填写规范的 HTTPS 来源，不加末尾斜杠')
-}
-if(adminOrigin===mobileOrigin)throw Error('请分别配置两个域名')
 db.exec('CREATE TABLE IF NOT EXISTS print_fields(orderId TEXT PRIMARY KEY REFERENCES orders(id), company TEXT NOT NULL, driver TEXT NOT NULL, notice TEXT NOT NULL)')
 function printDefaults(){
  const pref=preferences()
@@ -87,18 +112,31 @@ atomic(()=>{
  db.exec("CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,phone TEXT NOT NULL,address TEXT NOT NULL,memo TEXT NOT NULL DEFAULT '',updated TEXT NOT NULL,UNIQUE(phone,name))")
  if(firstDirectory)db.exec("INSERT OR IGNORE INTO customers(name,phone,address,updated) SELECT name,phone,address,created FROM orders ORDER BY created DESC")
 })
-const sessions = new Map()
-let failures=[]
-const token=()=>randomBytes(32).toString('hex')
-function check(ok,message='请检查填写的资料',status=400){
- if(!ok) throw Object.assign(new Error(message),{status})
+db.exec('CREATE TABLE IF NOT EXISTS customer_docs(customerId INTEGER PRIMARY KEY REFERENCES customers(id),sealed BLOB NOT NULL,version TEXT NOT NULL)')
+function saveCustomerNumber(id,number,replace=true){
+ const sql=replace?'INSERT OR REPLACE':'INSERT OR IGNORE'
+ db.prepare(sql+' INTO customer_docs VALUES(?,?,?)').run(id,seal(number,'customer:'+id),randomBytes(8).toString('hex'))
 }
-function field(x,max,min=1){
- check(typeof x==='string' && x.trim().length>=min && x.length<=max)
- return x.trim()
+function customerNumber(id){
+ const doc=db.prepare('SELECT sealed FROM customer_docs WHERE customerId=?').get(id)
+ return doc?unseal(doc.sealed,'customer:'+id):''
 }
-function signature(lines){
- check(Array.isArray(lines)&&lines.length<=500,'请客户手写签名')
+// Backfill once, ignoring ambiguous name/phone matches and unrelated records.
+if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_docs_initialized'").get()){
+ atomic(()=>{
+  const candidates=new Map()
+  for(const row of db.prepare('SELECT c.id customerId,o.id orderId,d.sealed FROM customers c JOIN orders o ON c.phone=o.phone AND c.name=o.name JOIN identity_docs d ON d.orderId=o.id').iterate()){
+   const number=unseal(row.sealed,row.orderId)
+   const prev=candidates.get(row.customerId)
+   candidates.set(row.customerId,validNumber(number)&&(!candidates.has(row.customerId)||prev===number)?number:null)
+  }
+  for(const [id,number] of candidates)if(number)saveCustomerNumber(id,number,false)
+  db.exec('CREATE TABLE customer_docs_initialized(done INTEGER)')
+ })
+}
+function signature(lines,receipt=false){
+ const prompt=receipt?'请手写“货已收”三个字':'请在签名框内完整签名'
+ check(Array.isArray(lines)&&lines.length<=500,prompt)
  let length=0,count=0
  for(const line of lines){
   check(Array.isArray(line)&&line.length)
@@ -108,8 +146,8 @@ function signature(lines){
    count++
   })
  }
- check(count>=3&&length>=500,'请在签名框内完整签名')
- return JSON.stringify(lines)
+ check(count>=3&&length>=500,prompt)
+ return lines
 }
 const photoRoutes=require('./photos.cjs')(db,check,field,integer)
 db.exec('CREATE TABLE IF NOT EXISTS order_versions(orderId TEXT NOT NULL,revision INTEGER NOT NULL,saved TEXT NOT NULL,snapshot TEXT NOT NULL,document BLOB,PRIMARY KEY(orderId,revision))')
@@ -120,61 +158,15 @@ function currentOrder(id){
  const row=db.prepare('SELECT orders.*,region,items FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE id=?').get(id)
  check(row,'未找到送货单',404)
  const print=db.prepare('SELECT company,driver,notice FROM print_fields WHERE orderId=?').get(id)||printDefaults()
- return {...row,...print,revision:revision(id),masked:masked(readNumber(row.id)),lines:JSON.parse(row.signature),signature:undefined}
+ const saved=JSON.parse(row.signature)
+ // Legacy orders stored just the customer's name strokes.
+ const lines=Array.isArray(saved)?saved:saved.lines
+ return {...row,...print,revision:revision(id),masked:masked(readNumber(row.id)),lines,receiptLines:saved.receiptLines||[],signature:undefined}
 }
-const server=http.createServer(async(req,res)=>{
- res.setHeader('Cache-Control','no-store')
- res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
- res.setHeader('X-Content-Type-Options','nosniff')
- function send(data,status=200){
-  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'})
-  res.end(JSON.stringify(data))
- }
- try{
-  check(req.headers.host===host,'地址无效',403)
-  const url=new URL(req.url,'http://'+host), route=url.pathname
-  check(route.startsWith('/api/'),'接口不存在',404)
-  const post=req.method==='POST'
-  check(post||req.method==='GET','请求无效',405)
-  let b={}
-  if(post){
-   check((req.headers.origin===adminOrigin||(!process.env.MOBILE_ORIGIN&&req.headers.origin==='http://127.0.0.1:3622')||(mobileOrigin&&req.headers.origin===mobileOrigin))&&(route==='/api/photos'||req.headers['content-type']==='application/json'),'请求无效',403)
-   if(route!=='/api/photos'){
-   let body=''
-   req.setEncoding('utf8')
-   for await(const part of req){body+=part;check(body.length<(route==='/api/customers'?1500000:600000),'提交内容过大，请减少数据量')}
-   try{b=JSON.parse(body)}catch{check(false)}
-   check(b&&typeof b==='object')
-   }
-  }
-  const now=Date.now()
-  for(const [key,expiry] of sessions) if(expiry<=now)sessions.delete(key)
-  const sid=(req.headers.cookie||'').match(/(?:^|; *)deliveryVue=([a-f0-9]+)/)?.[1]
-  const merchant=db.prepare('SELECT * FROM merchant').get()
-  if(route==='/api/state')return send({setup:!merchant,mobileOrigin:merchant&&sessions.has(sid)?mobileOrigin:null,shop:sessions.has(sid)?merchant.shop:null})
-  if(post&&route==='/api/login'){
-   const user=field(b.user,40),pass=field(b.pass,128,8)
-   if(!merchant){
-    check(!process.env.ADMIN_ORIGIN&&req.headers.origin==='http://127.0.0.1:3620','请先在服务器本机初始化商家账号',403)
-    const salt=token()
-    db.prepare('INSERT INTO merchant VALUES(1,?,?,?,?)').run(field(b.shop,60),user,salt,scryptSync(pass,salt,64))
-   }else{
-    failures=failures.filter(t=>now-t<60000)
-    check(failures.length<8,'尝试次数过多，请一分钟后再试',429)
-    if(!timingSafeEqual(scryptSync(pass,merchant.salt,64),merchant.hash)||user!==merchant.user){
-     failures.push(now);check(false,'账号或密码错误')
-    }
-    failures=[]
-   }
-   sessions.delete(sid)
-   const key=token()
-   sessions.set(key,now+12*3600000)
-   res.setHeader('Set-Cookie','deliveryVue='+key+'; HttpOnly; SameSite=Strict; Path=/'+(req.headers.origin?.startsWith('https://')?'; Secure':''))
-   return send({})
-  }
-  check(sessions.has(sid),'请重新登录',401)
+
+ async function handle(req,res,url,send,b){
+  const route=url.pathname,post=req.method==='POST'
   if(route.startsWith('/api/photo'))return await photoRoutes(req,res,url,send,b)
-  if(post&&route==='/api/logout'){sessions.delete(sid);return send({})}
   if(route==='/api/drafts'){
    if(post){
     check(b.order&&typeof b.order==='object')
@@ -200,8 +192,15 @@ const server=http.createServer(async(req,res)=>{
    }
    return send(list)
   }
+  if(route==='/api/customer-number'&&post){
+   check(Number.isInteger(b.id))
+   return send({number:customerNumber(b.id)})
+  }
   if(route==='/api/customers'){
-   if(!post)return send(db.prepare('SELECT * FROM customers ORDER BY updated DESC,id DESC').all())
+   if(!post){
+    const list=db.prepare('SELECT c.*,d.sealed FROM customers c LEFT JOIN customer_docs d ON d.customerId=c.id ORDER BY c.updated DESC,c.id DESC').all()
+    return send(list.map(({sealed,...c})=>({...c,masked:sealed?masked(unseal(sealed,'customer:'+c.id)):''})))
+   }
    check(Array.isArray(b.rows)&&b.rows.length>0&&b.rows.length<=1000,'每次最多导入 1000 位客户')
    const write=db.prepare("INSERT INTO customers(name,phone,address,memo,updated) VALUES(?,?,?,?,?) ON CONFLICT(phone,name) DO "+(b.replace===true?"UPDATE SET address=excluded.address,memo=excluded.memo,updated=excluded.updated":"NOTHING"))
    const saved=atomic(()=>{
@@ -210,12 +209,19 @@ const server=http.createServer(async(req,res)=>{
      check(r&&typeof r==='object')
      const name=field(r.name,50),phone=field(r.phone,11),address=field(r.address,250),memo=field(r.memo,300,0)
      check(/^1[0-9]{10}$/.test(phone),'手机号格式不正确')
+     const number=field(r.number||'',18,0).toUpperCase()
+     check(!number||validNumber(number),'请检查身份证号码')
+     const before=count
      const values=[name,phone,address,memo,new Date().toISOString()]
      if(b.editId!==undefined){
       check(b.rows.length===1&&Number.isInteger(b.editId))
       check(!db.prepare('SELECT 1 FROM customers WHERE phone=? AND name=? AND id<>?').get(phone,name,b.editId),'同名同号客户已存在')
       count+=db.prepare('UPDATE customers SET name=?,phone=?,address=?,memo=?,updated=? WHERE id=?').run(...values,b.editId).changes
      }else count+=write.run(...values).changes
+     if(count>before&&number){
+      const customer=db.prepare('SELECT id FROM customers WHERE phone=? AND name=?').get(phone,name)
+      saveCustomerNumber(customer.id,number)
+     }
     }
     return count
    })
@@ -231,10 +237,10 @@ const server=http.createServer(async(req,res)=>{
     if(older)history.push(older)
    }
    const orders=history.map(o=>({...o,masked:masked(readNumber(o.id))}))
-   const profiles=db.prepare('SELECT id,name,address,updated FROM customers WHERE phone=? ORDER BY updated DESC').all(phone)
+   const profiles=db.prepare('SELECT c.id,c.name,c.address,c.updated,d.version FROM customers c LEFT JOIN customer_docs d ON d.customerId=c.id WHERE c.phone=? ORDER BY updated DESC').all(phone)
    const contacts=profiles.map(p=>{
     const old=orders.find(o=>o.name===p.name)
-    return {...old,id:'profile-'+p.id,sourceId:old?.id,profile:true,name:p.name,address:p.address,region:old?.address===p.address?old.region:null,goods:old?.goods||'',note:old?.note||'',created:p.updated}
+    return {...old,masked:masked(customerNumber(p.id)),docVersion:p.version,id:'profile-'+p.id,sourceId:old?.id,profile:true,name:p.name,address:p.address,region:old?.address===p.address?old.region:null,goods:old?.goods||'',note:old?.note||'',created:p.updated}
    })
    return send([...contacts,...orders].sort((a,b)=>b.created.localeCompare(a.created)))
   }
@@ -255,13 +261,23 @@ const server=http.createServer(async(req,res)=>{
    return send({...preferences(),...printDefaults(),mobileOrigin})
   }
   if(route==='/api/products'){
-   if(!post)return send(db.prepare('SELECT * FROM products ORDER BY id DESC').all())
+   if(!post){
+    const products=db.prepare('SELECT * FROM products ORDER BY id DESC').all()
+    const byId=new Map(products.map(p=>[p.id,p]))
+    for(const p of products)p.models=[]
+    for(const row of db.prepare('SELECT productId,spec FROM product_models ORDER BY rowid DESC').iterate()){
+     byId.get(row.productId)?.models.push(row.spec)
+    }
+    return send(products)
+   }
    check(Array.isArray(b.rows)&&b.rows.length>0&&b.rows.length<=3000,'每次请导入 1 至 3000 行商品')
-   const upsert=db.prepare('INSERT INTO products(code,name,unit) VALUES(?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name,unit=excluded.unit')
+   const upsert=db.prepare('INSERT INTO products(code,name,unit) VALUES(?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name,unit=excluded.unit RETURNING id')
    atomic(()=>{
     for(const r of b.rows){
      check(r&&typeof r==='object')
-     upsert.run(field(r.code,50,0),field(r.name,100),field(r.unit,12,0))
+     const spec=field(r.spec||'',80,0)
+     const {id}=upsert.get(field(r.code,50,0),field(r.name,100),field(r.unit,12,0))
+     if(spec)rememberModel.run(id,spec)
     }
    })
    return send({count:b.rows.length})
@@ -277,8 +293,15 @@ const server=http.createServer(async(req,res)=>{
    check(/^[a-f0-9-]{36}$/.test(id))
    let number=field(b.number||'',18,0).toUpperCase()
    if(b.reuse){
-    check(db.prepare('SELECT 1 FROM orders WHERE id=? AND phone=? AND name=?').get(field(b.reuse,36),phone,name),'收货资料已变化，请重新输入证件号码')
-    number=readNumber(b.reuse)
+    const reuse=field(b.reuse,36)
+    if(/^profile-\d+$/.test(reuse)){
+     const cid=Number(reuse.slice(8))
+     check(db.prepare('SELECT 1 FROM customers c JOIN customer_docs d ON d.customerId=c.id WHERE c.id=? AND c.phone=? AND c.name=? AND d.version=?').get(cid,phone,name,b.docVersion||''),'客户证件已变化，请重新查询或填写')
+     number=customerNumber(cid)
+    }else{
+     check(db.prepare('SELECT 1 FROM orders WHERE id=? AND phone=? AND name=?').get(reuse,phone,name),'收货资料已变化，请重新输入证件号码')
+     number=readNumber(reuse)
+    }
    }
    check(number&&validNumber(number),'请检查身份证号码')
    check((b.masked||'')===masked(number),'请核对身份证号码')
@@ -315,7 +338,7 @@ const server=http.createServer(async(req,res)=>{
    const goods=field(b.goods,40000,0)
 
    check(lines.join('\n')===goods,'请核对商品')
-   const values=[name,phone,address,day,goods,field(b.note,300,0),editing?'[]':signature(b.lines)]
+   const values=[name,phone,address,day,goods,field(b.note,300,0),editing?'[]':JSON.stringify({lines:signature(b.lines),receiptLines:signature(b.receiptLines,true)})]
    atomic(()=>{
     let inserted
     const stamp=new Date().toISOString()
@@ -333,12 +356,16 @@ const server=http.createServer(async(req,res)=>{
     }
     if(inserted.changes){
      db.prepare('INSERT INTO customers(name,phone,address,updated) VALUES(?,?,?,?) ON CONFLICT(phone,name) DO UPDATE SET address=excluded.address,updated=excluded.updated').run(name,phone,address,stamp)
+     const customer=db.prepare('SELECT id FROM customers WHERE phone=? AND name=?').get(phone,name)
+     saveCustomerNumber(customer.id,number,false)
      const insertProduct=db.prepare("INSERT OR IGNORE INTO products(code,name,unit) VALUES('',?,?)")
      const lookupProduct=db.prepare("SELECT id FROM products WHERE code='' AND name=? AND unit=?")
      for(const p of items){
-      if(p.id!=null)continue
-      insertProduct.run(p.name,p.unit)
-      p.id=lookupProduct.get(p.name,p.unit).id
+      if(p.id==null){
+       insertProduct.run(p.name,p.unit)
+       p.id=lookupProduct.get(p.name,p.unit).id
+      }
+      if(p.spec)rememberModel.run(p.id,p.spec)
      }
     }
     if(inserted.changes)db.prepare('INSERT OR REPLACE INTO print_fields VALUES(?,?,?,?)').run(id,print.company,print.driver,print.notice)
@@ -352,7 +379,10 @@ const server=http.createServer(async(req,res)=>{
    const stats=db.prepare(`SELECT count(*) total,count(CASE WHEN day=? THEN 1 END) due,
     count(CASE WHEN date(coalesce(json_extract(v.snapshot,'$.created'),o.created),'+8 hours')=? THEN 1 END) today
     FROM orders o LEFT JOIN order_versions v ON v.orderId=o.id AND v.revision=0`).get(day,day)
-   const recent=db.prepare('SELECT id,name,phone,address,day,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos FROM orders ORDER BY created DESC LIMIT 6').all()
+   stats.day=day
+   stats.next=new Date(Date.parse(day)+86400000).toISOString().slice(0,10)
+   stats.tomorrow=db.prepare('SELECT count(*) n FROM orders WHERE day=?').get(stats.next).n
+   const recent=db.prepare('SELECT id,name,phone,address,day,goods,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos FROM orders ORDER BY created DESC LIMIT 6').all()
    stats.drafts=db.prepare('SELECT count(*) AS n FROM drafts').get().n
    return send({stats,recent})
   }
@@ -362,8 +392,9 @@ const server=http.createServer(async(req,res)=>{
    check([start,end].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d))&&start<=end,'请检查送货日期范围')
    const where=' FROM orders o WHERE o.day BETWEEN ? AND ? AND (instr(o.name,?) OR instr(o.phone,?) OR instr(o.address,?) OR instr(upper(substr(o.id,1,8)),upper(?)))'
    const args=[start,end,q,q,q,q]
-   const sort=' ORDER BY o.created DESC,o.id'
-   const columns='SELECT o.id,o.name,o.phone,o.address,o.day,(SELECT count(*) FROM photos WHERE orderId=o.id) AS photos'
+   const grouped=b.grouped===true&&b.export!==true
+   const sort=grouped?" ORDER BY (o.day<date('now','+8 hours')), CASE WHEN o.day>=date('now','+8 hours') THEN o.day END ASC,o.day DESC,o.created DESC,o.id":' ORDER BY o.created DESC,o.id'
+   const columns='SELECT o.id,o.name,o.phone,o.address,o.day,(SELECT count(*) FROM photos WHERE orderId=o.id) AS photos,o.goods'
    if(b.export===true){
     let filter=''
     if(b.ids!==undefined){
@@ -372,14 +403,14 @@ const server=http.createServer(async(req,res)=>{
      args.push(JSON.stringify(b.ids))
     }
     const defaults=printDefaults()
-    const extra=',o.note,o.goods,(SELECT items FROM order_info WHERE orderId=o.id) items,(SELECT company FROM print_fields WHERE orderId=o.id) company,(SELECT driver FROM print_fields WHERE orderId=o.id) driver'
+    const extra=',o.note,(SELECT items FROM order_info WHERE orderId=o.id) items,(SELECT company FROM print_fields WHERE orderId=o.id) company,(SELECT driver FROM print_fields WHERE orderId=o.id) driver'
     const orders=db.prepare(columns+extra+where+filter+sort).all(...args)
     for(const o of orders){o.company??=defaults.company;o.driver??=defaults.driver}
     return send(orders)
    }
    const total=db.prepare('SELECT count(*) total'+where).get(...args).total
    const page=Math.min(integer(b.page||1,1,10000000),Math.max(1,Math.ceil(total/30)))
-   return send({page,total,rows:db.prepare(columns+where+sort+' LIMIT 30 OFFSET ?').all(...args,(page-1)*30)})
+   return send({page,total,rows:db.prepare(columns+(grouped?',count(*) OVER (PARTITION BY o.day) dayCount':'')+where+sort+' LIMIT 30 OFFSET ?').all(...args,(page-1)*30)})
   }
   if(route==='/api/orders'){
    const q=(url.searchParams.get('q')||'').trim()
@@ -399,6 +430,93 @@ const server=http.createServer(async(req,res)=>{
    return send({...latest,versions})
   }
   send({},404)
+
+ }
+ return {db,handle,merchant:db.prepare('SELECT * FROM merchant').get()}
+}
+const {createHash}=require('node:crypto')
+const digest=value=>createHash('sha256').update(value).digest()
+const inviteHash=Buffer.from('f5ef41c1f9fb57945ba7780b6fdea95e30bd6ec9bb35065eb941b2e4a2c4c9ab','hex')
+const original=openCompany(dir)
+const companies=new Map()
+if(original.merchant)companies.set(original.merchant.user,original)
+function findCompany(user,create){
+ if(companies.has(user))return companies.get(user)
+ const folder=path.join(dir,'companies',digest(user).toString('hex'))
+ if(!create&&!fs.existsSync(path.join(folder,'store.sqlite')))return null
+ const company=openCompany(folder)
+ if(company.merchant)companies.set(user,company)
+ return company
+}
+const server=http.createServer(async(req,res)=>{
+ res.setHeader('Cache-Control','no-store')
+ res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+ res.setHeader('X-Content-Type-Options','nosniff')
+ function send(data,status=200){
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'})
+  res.end(JSON.stringify(data))
+ }
+ try{
+  check(req.headers.host===host,'地址无效',403)
+  const url=new URL(req.url,'http://'+host), route=url.pathname
+  check(route.startsWith('/api/'),'接口不存在',404)
+  const post=req.method==='POST'
+  check(post||req.method==='GET','请求无效',405)
+  let b={}
+  if(post){
+   check((req.headers.origin===adminOrigin||(!process.env.MOBILE_ORIGIN&&req.headers.origin==='http://127.0.0.1:3622')||(mobileOrigin&&req.headers.origin===mobileOrigin))&&(route==='/api/photos'||req.headers['content-type']==='application/json'),'请求无效',403)
+   if(route!=='/api/photos'){
+   let body=''
+   req.setEncoding('utf8')
+   for await(const part of req){body+=part;check(body.length<(route==='/api/customers'?1500000:600000),'提交内容过大，请减少数据量')}
+   try{b=JSON.parse(body)}catch{check(false)}
+   check(b&&typeof b==='object')
+   }
+  }
+  const now=Date.now()
+  for(const [key,session] of sessions)if(session.expiry<=now)sessions.delete(key)
+  const sid=(req.headers.cookie||'').match(/(?:^|; *)deliveryVue=([a-f0-9]+)/)?.[1]
+  const session=sessions.get(sid)
+  const secure=req.headers.origin?.startsWith('https://')?'; Secure':''
+  if(route==='/api/state')return send({shop:session?.company.merchant.shop||null,context:session?.context})
+  if(post&&(route==='/api/login'||route==='/api/register')){
+   const user=field(b.user,40),pass=field(b.pass,128,8)
+   failures=failures.filter(t=>now-t<60000)
+   check(failures.length<8,'尝试次数过多，请一分钟后再试',429)
+   const registering=route==='/api/register'
+   if(registering&&!timingSafeEqual(digest(field(b.invite||'',80,0)),inviteHash)){
+    failures.push(now)
+    check(false,'邀请码不正确')
+   }
+   const shop=registering?field(b.shop,60):''
+   const company=findCompany(user,registering)
+   if(registering){
+    check(!company.merchant,'该登录账号已注册')
+    const salt=token()
+    company.db.prepare('INSERT INTO merchant VALUES(1,?,?,?,?)').run(shop,user,salt,scryptSync(pass,salt,64))
+    company.merchant=company.db.prepare('SELECT * FROM merchant').get()
+    companies.set(user,company)
+   }else{
+    const account=company?.merchant
+    const hash=scryptSync(pass,account?.salt||token(),64)
+    if(!account||account.user!==user||!timingSafeEqual(hash,account.hash)){
+     failures.push(now);check(false,'账号或密码错误')
+    }
+   }
+   sessions.delete(sid)
+   const key=token()
+   sessions.set(key,{company,expiry:now+12*3600000,context:token()})
+   res.setHeader('Set-Cookie','deliveryVue='+key+'; HttpOnly; SameSite=Strict; Path=/'+secure)
+   return send({})
+  }
+  check(session,'请重新登录',401)
+  if(req.headers['x-company-context'])check(req.headers['x-company-context']===session.context,'登录账号已变化，请刷新页面',401)
+  if(post&&route==='/api/logout'){
+   sessions.delete(sid)
+   res.setHeader('Set-Cookie','deliveryVue=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+secure)
+   return send({})
+  }
+  return await session.company.handle(req,res,url,send,b)
  }catch(e){
   if(!e.status)console.error(e.code||'Server error')
   send({error:e.status?e.message:'保存或读取失败，请检查数据库和磁盘空间'},e.status||500)

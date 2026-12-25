@@ -24,12 +24,12 @@ export function paint(canvas,source,cfg,shop,code,when,place){
  const parts=when.match(/(\d{4}-\d\d-\d\d) (\d\d:\d\d)(:\d\d)/)
  const date=parts?.[1]||'',clock=parts?.[2]||'',seconds=parts?.[3]||''
  const weekday=date?'星期'+'日一二三四五六'[new Date(date).getUTCDay()]:''
- const album=when.startsWith('选图')
+ const album=when.startsWith('选图'),legacy=when.startsWith('保存时间')
  const family='Arial,"Microsoft YaHei","PingFang SC",sans-serif'
  const font=(n,weight=600)=>{c.font=weight+' '+n+'px '+family}
  const entries=[]
  if(!card&&cfg.text)entries.push(['',cfg.text])
- if((card||simple||seal)&&cfg.time)entries.push([album?'选图时间':'记录时间',date+' '+clock+seconds])
+ if((card||simple||seal)&&cfg.time)entries.push([legacy?'保存时间':album?'选图时间':'记录时间',date+' '+clock+seconds])
  if(cfg.location!=='none'){
   const lines=(place||'未获取定位').replace(/^设备定位约在 |^定位约在 /,'').split('\n')
   for(const line of lines)entries.push([line.startsWith('纬度')?'经纬度':line.startsWith('手填地址 ')?'手填地址':'当前位置',line.replace(/^手填地址 /,'')])
@@ -87,7 +87,7 @@ export function paint(canvas,source,cfg,shop,code,when,place){
    text(clock,12,52,88,700)
    c.fillStyle=accent;c.fillRect(246,17,6,66)
    text(date.replaceAll('-','.'),270,35,29,700)
-   text(weekday+(album?' · 选图':''),270,73,25,600)
+   text(weekday+(legacy?' · 保存':album?' · 选图':''),270,73,25,600)
   }
  }
  rows.forEach(([key,v,pin],i)=>{

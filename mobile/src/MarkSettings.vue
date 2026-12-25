@@ -77,7 +77,11 @@ async function save(){
   </div>
   <el-form-item label="文字颜色"><input type="color" v-model="cfg.color" aria-label="文字颜色">　{{cfg.color}}</el-form-item>
   <p>定位只在设备授权后获取。村镇按附近坐标点离线估算，可能与所在村镇不同。无匹配时仅显示省市区，可在拍照时手填地址。原文件可能自带位置等信息。</p>
-  <footer><el-button type="primary" native-type="submit" :loading="busy">保存水印设置</el-button></footer>
+  <footer class="markSave"><el-button type="primary" native-type="submit" :loading="busy">保存水印设置</el-button></footer>
  </el-form>
  <el-alert v-if="error" :title="error" type="error" @close="error=''"/>
 </template>
+<style scoped>
+.markSave{justify-content:center;width:100%;max-width:none}
+.markSave .el-button{width:min(100%,220px);margin:0}
+</style>
