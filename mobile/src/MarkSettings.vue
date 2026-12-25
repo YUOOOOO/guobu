@@ -43,7 +43,7 @@ watch([cfg,sample],async()=>{
  c.fillStyle=gradient;c.fillRect(0,0,960,540)
  c.fillStyle='#ffffff55';c.font='bold 50px sans-serif';c.fillText('水印预览',65,108)
  const area='浙江省杭州市萧山区'+(cfg.value.detail?'瓜沥镇东灵村':''),coords='纬度 30.18000  经度 120.26000'+(cfg.value.accuracy?'  ±25 米':'')
- paint(preview.value,sample.value||source,cfg.value,props.shop,'A1234567','现场记录 2026-12-24 10:30:00',({area,coords,both:area+'\n'+coords})[cfg.value.location])
+ paint(preview.value,sample.value||source,cfg.value,props.shop,'20261224-001','现场记录 2026-12-24 10:30:00',({area,coords,both:area+'\n'+coords})[cfg.value.location])
 },{deep:true})
 async function save(){
  busy.value=true;error.value=''

@@ -67,7 +67,6 @@ const page=ref('loading'), shop=ref(''), setup=ref(false), busy=ref(false)
 const credentials=ref({}), q=ref(''), rows=ref([]), order=ref({})
 const receiptPad=ref(),receiving=ref(false)
 const pad=ref(), confirmed=ref(false), notice=ref('')
-const code=id=>id.slice(0,8).toUpperCase()
 let timer
 function message(text){
  notice.value=text
@@ -224,7 +223,7 @@ function modify(id){
  run(async()=>{
   const [row]=await Promise.all([api('detail?id='+id),loadSettings()])
   seq++;looking.value=false;autoPhone='';histories.value=[];selected.value=''
-  editing.value={id,revision:row.revision}
+  editing.value={id,orderNo:row.orderNo,revision:row.revision}
   order.value=blank(row.phone)
   fillCustomer(row,true)
   Object.assign(order.value,{company:row.company,driver:row.driver,notice:row.notice})
@@ -431,10 +430,10 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
    <template v-if="tab==='orders'">
    <el-table ref="table" @selection-change="v=>marked=v" :data="rows" row-key="id" :empty-text="q||dates?.length?'未找到匹配记录':'还没有送货单，点击右上角开始开单'">
     <el-table-column type="selection" reserve-selection width="48" fixed/>
-    <el-table-column label="送货单号" width="110"><template #default="{row}"><el-button class="serial" type="primary" link @click="run(()=>detail(row.id))">{{code(row.id)}}</el-button></template></el-table-column>
+    <el-table-column label="送货单号" width="145"><template #default="{row}"><el-button class="serial" type="primary" link @click="run(()=>detail(row.id))">{{row.orderNo}}</el-button></template></el-table-column>
     <el-table-column label="收货人 / 手机号" width="142"><template #default="{row}"><b>{{row.name}}</b><small>{{row.phone}}</small></template></el-table-column>
     <el-table-column prop="address" label="送货地址" min-width="180"/>
-    <el-table-column label="商品" min-width="134" show-overflow-tooltip><template #default="{row}">{{row.goods?.split('\n').join('、')}}</template></el-table-column>
+    <el-table-column label="商品" min-width="134" show-overflow-tooltip><template #default="{row}">{{row.listGoods}}</template></el-table-column>
     <el-table-column prop="day" label="送货日期" width="122"/>
     <el-table-column label="照片" width="78"><template #default="{row}"><el-button link :icon="Camera" title="现场拍照" :disabled="busy" @click="shoot(row)">{{row.photos}}</el-button></template></el-table-column>
     <el-table-column label="操作" width="152" fixed="right"><template #default="{row}">
@@ -459,12 +458,12 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
  </template>
  <template v-else-if="page==='edit'">
   <div class="bar tools"><el-button text @click="backToList">返回列表</el-button></div>
-  <el-form class="panel" label-position="top" @submit.prevent="sign"><small v-if="!editing">01 / 02　填写资料</small><small v-else>单号 #{{code(editing.id)}} · 直接保存修改，原签名保留在历史版本</small><h2>收货信息</h2>
+  <el-form class="panel" label-position="top" @submit.prevent="sign"><small v-if="!editing">01 / 02　填写资料</small><small v-else>单号 #{{editing.orderNo}} · 直接保存修改，原签名保留在历史版本</small><h2>收货信息</h2>
    <el-form-item label="手机号码" required><el-input name="phone" type="tel" inputmode="numeric" maxlength="11" placeholder="输入 11 位手机号查询历史资料" :model-value="order.phone" @input="v=>{order.phone=v;lookup()}"/></el-form-item>
    <p v-if="looking">正在查询…</p>
    <el-form-item v-else-if="histories.length" label="当前客户已存在，下拉引入客户信息">
     <el-select v-model="selected" @change="applyHistory"><el-option value="" label="不使用历史资料"/>
-     <el-option v-for="h in histories" :key="h.id" :value="h.id" :label="h.profile?'客户档案 · '+h.name+' · '+h.address:[h.day,h.name,h.address,'#'+code(h.id)].join(' · ')"/>
+     <el-option v-for="h in histories" :key="h.id" :value="h.id" :label="h.profile?'客户档案 · '+h.name+' · '+h.address:[h.day,h.name,h.address,'#'+h.orderNo].join(' · ')"/>
     </el-select>
    </el-form-item>
    <div class="grid">
@@ -510,7 +509,7 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
   </div>
   <div class="versions"><el-button text type="primary" @click="previewPaper=!previewPaper">{{previewPaper?'收起打印预览':'查看打印预览'}}</el-button></div>
   <PrintSlip v-show="previewPaper" :key="'print'+order.id+'-'+order.revision" :order="order" :shop="shop"/>
-  <article class="panel"  :key="order.id+'-'+order.revision"><small>{{shop}}</small><h1>{{order.revision?'送货单':'送货信息确认单'}}</h1><b v-if="order.historical">历史版本 · 非当前送货单</b><p>单号 #{{code(order.id)}}</p>
+  <article class="panel"  :key="order.id+'-'+order.revision"><small>{{shop}}</small><h1>{{order.revision?'送货单':'送货信息确认单'}}</h1><b v-if="order.historical">历史版本 · 非当前送货单</b><p>单号 #{{order.orderNo}}</p>
    <OrderInfo :order="order"/>
    <section v-if="!order.revision"><b>客户签名</b>　已核对以上送货信息，确认无误。<Signature :saved="order.lines"/>
     <template v-if="order.receiptLines?.length"><b>收货确认</b><Signature :saved="order.receiptLines" label="手写收货确认"/></template>
@@ -518,7 +517,7 @@ const dayChoices=['今天','明天','后天'].map((text,i)=>({text,value:()=>{
    </section>
   </article>
   <footer v-if="!order.historical" class="detailActions"><el-button @click="modify(order.id)">编辑</el-button><el-button @click="copy">复制收货信息</el-button><el-button type="primary" @click="edit(order)">再开一单</el-button></footer>
-  <Photos id-anchor="order-photos" v-if="!order.historical" :key="order.id" :shop="shop" :id="order.id" @notify="message"/>
+  <Photos :order-no="order.orderNo" id-anchor="order-photos" v-if="!order.historical" :key="order.id" :shop="shop" :id="order.id" @notify="message"/>
  </template>
  <el-drawer v-model="drawer" title="送货单草稿" size="min(94vw,460px)" append-to-body>
   <el-empty v-if="!drafts.length" description="暂无草稿"/>

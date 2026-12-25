@@ -40,7 +40,7 @@ const date=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',wee
    <button class="openOrder" @click="emit('open',o)">
     <div class="who"><b>{{o.name}}</b><span>{{o.phone.slice(0,3)}}****{{o.phone.slice(-4)}}</span><el-icon><ArrowRight/></el-icon></div>
     <div class="where"><el-icon><Location/></el-icon>{{o.address}}</div>
-    <div class="when"><el-icon><Calendar/></el-icon>{{o.day}} 送货 <span>#{{o.id.slice(0,8).toUpperCase()}}</span></div>
+    <div class="when"><el-icon><Calendar/></el-icon>{{o.day}} 送货 <span>#{{o.orderNo}}</span></div>
    </button>
    <div class="cardActions">
     <el-button v-if="section==='orders'" text @click="emit('edit',o)">编辑</el-button>

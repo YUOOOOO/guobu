@@ -43,13 +43,13 @@ function dayLabel(day){
     <b>{{dayLabel(o.day)}}</b><span>{{+o.day.slice(5,7)}} 月 {{+o.day.slice(8)}} 日</span><span>{{o.dayCount}} 单</span>
    </div>
    <section class="deliveryItem">
-    <div class="contact"><b>{{o.name}}</b><a :href="'tel:'+o.phone" :aria-label="'拨打电话 '+o.phone">{{o.phone.slice(0,3)}} **** {{o.phone.slice(-4)}}</a><span>{{o.id.slice(0,8).toUpperCase()}}</span></div>
+    <div class="contact"><b>{{o.name}}</b><a :href="'tel:'+o.phone" :aria-label="'拨打电话 '+o.phone">{{o.phone.slice(0,3)}} **** {{o.phone.slice(-4)}}</a><span>{{o.orderNo}}</span></div>
     <button class="cardLink" @click="emit('open',o)" :aria-label="'查看'+o.name+'的送货单'">
      <span v-if="section==='dash'">{{o.day}} 送货</span>
      <span class="deliveryAddr"><el-icon><Location/></el-icon>{{o.address}}</span>
     </button>
     <div class="deliveryFoot">
-     <el-icon><Box/></el-icon><span>{{o.goods?.split('\n').join('、')}}</span>
+     <el-icon><Box/></el-icon><span>{{o.listGoods}}</span>
      <el-button class="takePhoto" :disabled="busy" @click="emit('shoot',o)"><el-icon><Camera/></el-icon> {{o.photos?'照片 '+o.photos:'拍照'}}</el-button>
     </div>
    </section>

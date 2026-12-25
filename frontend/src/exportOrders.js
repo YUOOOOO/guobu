@@ -14,8 +14,8 @@ export async function downloadOrders(rows,range){
   })
   return s
  }
- const summary=sheet('送货单',[['单号',15],['送货日期',16],['收货人',16],['手机号',17],['送货地址',43],['商品及数量',44],['送货员',16],['备注',32],['公司名称',32],['照片数',11]])
- const lines=sheet('商品明细',[['单号',15],['送货日期',16],['收货人',16],['商品编号',19],['商品名称',28],['规格型号',27],['数量',12],['单位',10],['商品备注',30]])
+ const summary=sheet('送货单',[['单号',19],['送货日期',16],['收货人',16],['手机号',17],['送货地址',43],['商品及数量',44],['送货员',16],['备注',32],['公司名称',32],['照片数',11]])
+ const lines=sheet('商品明细',[['单号',19],['送货日期',16],['收货人',16],['商品编号',19],['商品名称',28],['规格型号',27],['数量',12],['单位',10],['商品备注',30]])
  function add(s,data){
   const r=s.addRow(data)
   let n=1
@@ -31,7 +31,7 @@ export async function downloadOrders(rows,range){
   r.height=Math.min(400,Math.max(24,n*17+6))
  }
  for(const o of rows){
-  const base=[o.id.slice(0,8).toUpperCase(),dateNumber(o.day),o.name]
+  const base=[o.orderNo,dateNumber(o.day),o.name]
   add(summary,[...base,o.phone,o.address,o.goods.slice(0,32767),o.driver,o.note,o.company,o.photos])
   const items=JSON.parse(o.items||'[]')
   for(const p of items)add(lines,[...base,p.code,p.name,p.spec||'',p.qty,p.unit,p.memo||''])

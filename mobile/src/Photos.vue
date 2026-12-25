@@ -4,7 +4,7 @@ import loadImage from 'blueimp-load-image'
 import gcoord from 'gcoord'
 import {api,companyHeaders} from './api'
 import {paint,jpeg,drag,positions,templates} from './watermark'
-const props=defineProps({idAnchor:String,studio:Boolean,shop:String,id:String})
+const props=defineProps({orderNo:String,idAnchor:String,studio:Boolean,shop:String,id:String})
 const emit=defineEmits(['notify'])
 const camera=ref(),album=ref(),canvas=ref(),list=ref([]),cfg=ref(),status=ref(''),error=ref(''),busy=ref(false),locating=ref(false),pending=ref(false)
 const queue=ref([]),index=ref(0),progress=ref(''),active=computed(()=>queue.value[index.value])
@@ -21,7 +21,7 @@ function draw(){
  const item=active.value
  if(!item||!source||!canvas.value)return
  const style=item.address?{...item.cfg,location:'area'}:item.cfg
- paint(canvas.value,source,style,props.shop,props.id.slice(0,8).toUpperCase(),item.when,item.address?['手填地址 '+item.address,...item.place.split('\n').filter(v=>v.startsWith('纬度 '))].join('\n'):item.place)
+ paint(canvas.value,source,style,props.shop,props.orderNo,item.when,item.address?['手填地址 '+item.address,...item.place.split('\n').filter(v=>v.startsWith('纬度 '))].join('\n'):item.place)
 }
 watch(active,draw,{deep:true,flush:'post'})
 function reset(){

@@ -57,6 +57,12 @@ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='product
  })
 }
 const rememberModel=db.prepare('INSERT OR IGNORE INTO product_models(productId,spec) VALUES(?,?)')
+function listOrder({items,...order}){
+ const lines=JSON.parse(items||'[]')
+ const summary=lines.map(p=>[p.name,p.spec,String(p.qty)+(p.unit||'')].filter(Boolean).join('·'))
+ const extra=(order.goods||'').split('\n').slice(lines.length).filter(Boolean)
+ return {...order,listGoods:[...summary,...extra].join('、')}
+}
 function productLabel(p){return (p.code?'['+p.code+'] ':'')+p.name}
 const {createCipheriv,createDecipheriv}=require('node:crypto')
 db.exec('CREATE TABLE IF NOT EXISTS identity_docs(orderId TEXT PRIMARY KEY REFERENCES orders(id),sealed BLOB NOT NULL)')
@@ -151,6 +157,28 @@ function signature(lines,receipt=false){
 }
 const photoRoutes=require('./photos.cjs')(db,check,field,integer)
 db.exec('CREATE TABLE IF NOT EXISTS order_versions(orderId TEXT NOT NULL,revision INTEGER NOT NULL,saved TEXT NOT NULL,snapshot TEXT NOT NULL,document BLOB,PRIMARY KEY(orderId,revision))')
+// Keep UUIDs for references and retries. Public numbers use the first issue date in China.
+atomic(()=>{
+ if(!db.prepare('PRAGMA table_info(orders)').all().some(c=>c.name==='orderNo')){
+  db.exec('ALTER TABLE orders ADD COLUMN orderNo TEXT')
+  db.exec(`WITH issued AS (
+   SELECT o.id,o.rowid AS position,coalesce(json_extract(v.snapshot,'$.created'),o.created) AS stamp
+   FROM orders o LEFT JOIN order_versions v ON v.orderId=o.id AND v.revision=0
+  ), dated AS (
+   SELECT *,strftime('%Y%m%d',stamp,'+8 hours') AS prefix FROM issued
+  ), numbered AS (
+   SELECT id,prefix||'-'||printf('%03d',row_number() OVER (PARTITION BY prefix ORDER BY stamp,position)) AS serial
+   FROM dated
+  )
+  UPDATE orders SET orderNo=numbered.serial FROM numbered WHERE orders.id=numbered.id`)
+ }
+ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_number ON orders(orderNo)')
+})
+function nextOrderNo(stamp){
+ const prefix=new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,10).replaceAll('-','')+'-'
+ const {n}=db.prepare('SELECT coalesce(max(cast(substr(orderNo,10) AS INTEGER)),0)+1 AS n FROM orders WHERE orderNo>=? AND orderNo<?').get(prefix,prefix+':')
+ return prefix+String(n).padStart(3,'0')
+}
 function revision(id){
  return db.prepare('SELECT count(*) AS n FROM order_versions WHERE orderId=?').get(id).n
 }
@@ -183,7 +211,9 @@ function currentOrder(id){
    if(id){
     const r=db.prepare('SELECT * FROM drafts WHERE id=?').get(id)
     check(r,'草稿已提交或不存在',404)
-    return send({...JSON.parse(unseal(r.sealed,'draft:'+id)),version:r.version})
+    const data=JSON.parse(unseal(r.sealed,'draft:'+id))
+    if(data.editing?.id)data.editing.orderNo=db.prepare('SELECT orderNo FROM orders WHERE id=?').get(data.editing.id)?.orderNo
+    return send({...data,version:r.version})
    }
    const list=[]
    for(const r of db.prepare('SELECT * FROM drafts ORDER BY updated DESC').iterate()){
@@ -230,10 +260,10 @@ function currentOrder(id){
   if(route==='/api/history'&&!post){
    const phone=url.searchParams.get('phone')
    check(/^1[0-9]{10}$/.test(phone))
-   const history=db.prepare('SELECT id,created,name,address,day,goods,note,region,items FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE phone=? ORDER BY created DESC LIMIT 30').all(phone)
+   const history=db.prepare('SELECT id,orderNo,created,name,address,day,goods,note,region,items FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE phone=? ORDER BY created DESC LIMIT 30').all(phone)
    const specific=url.searchParams.get('id')
    if(specific&&!history.some(h=>h.id===specific)){
-    const older=db.prepare('SELECT id,created,name,address,day,goods,note,region,items FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE phone=? AND id=?').get(phone,specific)
+    const older=db.prepare('SELECT id,orderNo,created,name,address,day,goods,note,region,items FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE phone=? AND id=?').get(phone,specific)
     if(older)history.push(older)
    }
    const orders=history.map(o=>({...o,masked:masked(readNumber(o.id))}))
@@ -349,7 +379,7 @@ function currentOrder(id){
      db.prepare('INSERT INTO order_versions VALUES(?,?,?,?,?)').run(id,old.revision,stamp,JSON.stringify(old),doc?.sealed||null)
      inserted=db.prepare('UPDATE orders SET created=?,name=?,phone=?,address=?,day=?,goods=?,note=?,signature=? WHERE id=?').run(stamp,...values,id)
     }else{
-     inserted=db.prepare('INSERT OR IGNORE INTO orders VALUES(?,?,?,?,?,?,?,?,?)').run(id,stamp,...values)
+     inserted=db.prepare('INSERT INTO orders(id,created,name,phone,address,day,goods,note,signature,orderNo) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(id,stamp,...values,nextOrderNo(stamp))
     }
     if(inserted.changes&&b.draft){
      check(db.prepare('DELETE FROM drafts WHERE id=? AND version=?').run(field(b.draft.id,36),b.draft.version).changes,'草稿已更新或提交，请从草稿箱重新打开',409)
@@ -372,7 +402,7 @@ function currentOrder(id){
     if(inserted.changes&&number)db.prepare('INSERT OR REPLACE INTO identity_docs VALUES(?,?)').run(id,seal(number,id))
     if(inserted.changes)db.prepare('INSERT OR REPLACE INTO order_info VALUES(?,?,?)').run(id,JSON.stringify(region),JSON.stringify(items))
    })
-   return send({id})
+   return send({id,orderNo:db.prepare('SELECT orderNo FROM orders WHERE id=?').get(id).orderNo})
   }
   if(route==='/api/overview'&&!post){
    const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10)
@@ -382,7 +412,7 @@ function currentOrder(id){
    stats.day=day
    stats.next=new Date(Date.parse(day)+86400000).toISOString().slice(0,10)
    stats.tomorrow=db.prepare('SELECT count(*) n FROM orders WHERE day=?').get(stats.next).n
-   const recent=db.prepare('SELECT id,name,phone,address,day,goods,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos FROM orders ORDER BY created DESC LIMIT 6').all()
+   const recent=db.prepare('SELECT id,orderNo,name,phone,address,day,goods,(SELECT items FROM order_info WHERE orderId=orders.id) items,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos FROM orders ORDER BY created DESC LIMIT 6').all().map(listOrder)
    stats.drafts=db.prepare('SELECT count(*) AS n FROM drafts').get().n
    return send({stats,recent})
   }
@@ -390,11 +420,11 @@ function currentOrder(id){
    const q=field(b.q||'',250,0)
    const start=b.start||'0001-01-01',end=b.end||'9999-12-31'
    check([start,end].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d))&&start<=end,'请检查送货日期范围')
-   const where=' FROM orders o WHERE o.day BETWEEN ? AND ? AND (instr(o.name,?) OR instr(o.phone,?) OR instr(o.address,?) OR instr(upper(substr(o.id,1,8)),upper(?)))'
-   const args=[start,end,q,q,q,q]
+   const where=' FROM orders o WHERE o.day BETWEEN ? AND ? AND (instr(o.name,?) OR instr(o.phone,?) OR instr(o.address,?) OR instr(o.orderNo,?) OR instr(upper(substr(o.id,1,8)),upper(?)))'
+   const args=[start,end,q,q,q,q,q]
    const grouped=b.grouped===true&&b.export!==true
    const sort=grouped?" ORDER BY (o.day<date('now','+8 hours')), CASE WHEN o.day>=date('now','+8 hours') THEN o.day END ASC,o.day DESC,o.created DESC,o.id":' ORDER BY o.created DESC,o.id'
-   const columns='SELECT o.id,o.name,o.phone,o.address,o.day,(SELECT count(*) FROM photos WHERE orderId=o.id) AS photos,o.goods'
+   const columns='SELECT o.id,o.orderNo,o.name,o.phone,o.address,o.day,(SELECT count(*) FROM photos WHERE orderId=o.id) AS photos,o.goods'
    if(b.export===true){
     let filter=''
     if(b.ids!==undefined){
@@ -410,12 +440,12 @@ function currentOrder(id){
    }
    const total=db.prepare('SELECT count(*) total'+where).get(...args).total
    const page=Math.min(integer(b.page||1,1,10000000),Math.max(1,Math.ceil(total/30)))
-   return send({page,total,rows:db.prepare(columns+(grouped?',count(*) OVER (PARTITION BY o.day) dayCount':'')+where+sort+' LIMIT 30 OFFSET ?').all(...args,(page-1)*30)})
+   return send({page,total,rows:db.prepare(columns+', (SELECT items FROM order_info WHERE orderId=o.id) items'+(grouped?',count(*) OVER (PARTITION BY o.day) dayCount':'')+where+sort+' LIMIT 30 OFFSET ?').all(...args,(page-1)*30).map(listOrder)})
   }
   if(route==='/api/orders'){
    const q=(url.searchParams.get('q')||'').trim()
    const due=url.searchParams.get('today')==='1'?new Date(Date.now()+28800000).toISOString().slice(0,10):null
-   return send(db.prepare('SELECT id,created,name,phone,address,day,region,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos,(SELECT count(*) FROM order_versions v WHERE v.orderId=orders.id) AS revision FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE (? IS NULL OR day=?) AND (instr(name,?) OR instr(phone,?) OR instr(address,?) OR instr(upper(substr(id,1,8)),upper(?))) ORDER BY created DESC LIMIT 100').all(due,due,q,q,q,q))
+   return send(db.prepare('SELECT id,orderNo,created,name,phone,address,day,region,(SELECT count(*) FROM photos WHERE orderId=orders.id) AS photos,(SELECT count(*) FROM order_versions v WHERE v.orderId=orders.id) AS revision FROM orders LEFT JOIN order_info ON orders.id=orderId WHERE (? IS NULL OR day=?) AND (instr(name,?) OR instr(phone,?) OR instr(address,?) OR instr(orderNo,?) OR instr(upper(substr(id,1,8)),upper(?))) ORDER BY created DESC LIMIT 100').all(due,due,q,q,q,q,q))
   }
   if(route==='/api/detail'){
    const id=url.searchParams.get('id')
@@ -425,7 +455,7 @@ function currentOrder(id){
    if(wanted!==null&&Number(wanted)!==latest.revision){
     const row=db.prepare('SELECT snapshot FROM order_versions WHERE orderId=? AND revision=?').get(id,Number(wanted))
     check(row,'未找到历史版本',404)
-    return send({...JSON.parse(row.snapshot),historical:true,versions})
+    return send({...JSON.parse(row.snapshot),orderNo:latest.orderNo,historical:true,versions})
    }
    return send({...latest,versions})
   }
